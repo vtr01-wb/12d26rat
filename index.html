@@ -1,0 +1,1127 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RAT - Koperasi Konsumen Usaha Bersama SAI</title>
+  <link rel="icon" type="image/png" href="./logo.png" />
+  <link rel="manifest" href="./manifest.json" />
+  <meta name="theme-color" content="#0f3d28" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="RAT KOPKARSAI" />
+  <link rel="apple-touch-icon" href="./logo.png" />
+  <link rel="stylesheet" href="./style.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+</head>
+<body>
+  <!-- Banner Status Mode Admin -->
+  <div id="adminBanner" class="admin-banner hidden">
+    <span>&#9889; MODE ADMIN AKTIF &mdash; Login sebagai: <strong id="adminEmailLabel">admin</strong></span>
+    <button type="button" id="btnLogoutGlobal" class="btn btn-sm btn-danger">Keluar Admin</button>
+  </div>
+
+  <div class="app-shell">
+    <!-- SIDEBAR NAVIGASI -->
+    <aside class="sidebar">
+      <div class="brand-box">
+        <div class="brand-emblem">
+          <img src="./logo.png" alt="Logo Koperasi Konsumen Usaha Bersama SAI" />
+        </div>
+        <h2>Koperasi Konsumen Usaha Bersama SAI</h2>
+        <span>Portal RAT 2026</span>
+      </div>
+
+      <!-- Info Akun Anggota Aktif di Sidebar -->
+      <div id="sidebarMemberCard" class="hidden" style="background:rgba(255,255,255,0.1); border:1px solid rgba(251,191,36,0.35); border-radius:12px; padding:11px; margin-bottom:14px;">
+        <div style="font-size:0.68rem; text-transform:uppercase; letter-spacing:0.05em; color:#fde68a;">Anggota Aktif</div>
+        <div id="sideMemberNama" style="font-weight:800; font-size:0.9rem; margin-top:2px;">-</div>
+        <div id="sideMemberNik" style="font-size:0.76rem; opacity:0.9;">NIK: -</div>
+        <div style="display:flex; gap:6px; margin-top:8px;">
+          <button type="button" id="btnOpenChangePassModal" class="btn btn-sm btn-accent" style="flex:1; font-size:0.72rem; padding:5px 7px;">&#128273; Ubah Sandi</button>
+          <button type="button" id="btnSideMemberLogout" class="btn btn-sm btn-danger" style="font-size:0.72rem; padding:5px 7px;">Keluar</button>
+        </div>
+      </div>
+
+      <div class="nav-group">
+        <button type="button" class="nav-item active member-nav-item" data-view="home" onclick="switchView('home')">
+          <span class="nav-icon">&#127968;</span> <span>Home</span> <span class="nav-lock-tag">&#128274;</span>
+        </button>
+        <button type="button" class="nav-item member-nav-item" data-view="registrasi" onclick="switchView('registrasi')">
+          <span class="nav-icon" id="sideRegIcon">&#128221;</span> <span id="sideRegLabel">Pendaftaran RAT</span> <span class="nav-lock-tag">&#128274;</span>
+        </button>
+        <button type="button" class="nav-item member-nav-item" data-view="materi" onclick="switchView('materi')">
+          <span class="nav-icon">&#128196;</span> <span>Materi RAT</span> <span class="nav-lock-tag">&#128274;</span>
+        </button>
+        <button type="button" class="nav-item member-nav-item" data-view="qa" onclick="switchView('qa')">
+          <span class="nav-icon">&#128172;</span> <span>Tanya Jawab</span> <span class="nav-lock-tag">&#128274;</span>
+        </button>
+        <button type="button" class="nav-item member-nav-item" data-view="doorprize" onclick="switchView('doorprize')">
+          <span class="nav-icon">&#127873;</span> <span>Doorprize</span> <span class="nav-lock-tag">&#128274;</span>
+        </button>
+      </div>
+
+      <!-- Menu Khusus Mode Admin -->
+      <div class="nav-group admin-only hidden">
+        <div class="nav-label">Kontrol Panitia (Admin)</div>
+        <button type="button" class="nav-item" data-view="presensi" onclick="switchView('presensi')">
+          <span class="nav-icon">&#9989;</span> Presensi Hari-H
+        </button>
+        <button type="button" class="nav-item" data-view="bingkisan" onclick="switchView('bingkisan')">
+          <span class="nav-icon">&#128717;&#65039;</span> Ambil Bingkisan
+        </button>
+        <button type="button" class="nav-item" data-view="admin" onclick="switchView('admin')">
+          <span class="nav-icon">&#9881;&#65039;</span> Management Admin
+        </button>
+      </div>
+
+      <!-- Tombol Login / Sign Out Terpadu di Bawah Sidebar -->
+      <div class="sidebar-bottom-actions">
+        <button type="button" id="sideUnifiedLoginTrigger" class="nav-item">
+          <span class="nav-icon" id="sideUnifiedLoginIcon">&#128272;</span>
+          <span id="sideUnifiedLoginLabel">Login Anggota / Admin</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- KONTEN UTAMA -->
+    <main class="main-content">
+      <!-- HEADER PORTAL -->
+      <header class="portal-header">
+        <h1 id="displayJudulAcara">Selamat Datang, Anggota Koperasi Konsumen Usaha Bersama SAI!</h1>
+        <p id="displaySambutan">Portal Resmi Rapat Anggota Tahunan Koperasi Konsumen Usaha Bersama SAI</p>
+
+        <div class="topbar-controls">
+          <div class="search-pill">
+            <span class="dot-indicator"></span>
+            <input type="text" id="quickSearchInput" placeholder="Cari menu atau materi" />
+          </div>
+
+          <button type="button" id="btnRefreshAll" class="glass-icon-btn" title="Segarkan Data">&#8635;</button>
+
+          <!-- Tombol Install PWA Otomatis -->
+          <button type="button" id="btnInstallPwa" class="pill-login-btn pwa-install-pill hidden" title="Pasang aplikasi ke layar utama HP">
+            <span>&#128242;</span>
+            <span>Install App</span>
+          </button>
+
+          <!-- Badge Anggota Jika Sudah Login -->
+          <div id="btnTopMemberProfile" class="pill-login-btn member-logged-only hidden" style="background:rgba(245,158,11,0.22); border-color:#fbbf24;" title="Klik untuk ubah username/password">
+            <span class="pill-avatar" id="topMemberInitial">M</span>
+            <span id="topMemberLabel">Anggota</span>
+          </div>
+
+          <!-- Tombol Login / Sign Out Terpadu -->
+          <button type="button" id="btnOpenUnifiedLogin" class="pill-login-btn">
+            <span class="pill-avatar" id="topUnifiedLoginIcon">&#128272;</span>
+            <span id="topUnifiedLoginText">Login</span>
+          </button>
+
+          <!-- Badge Admin Jika Aktif -->
+          <div class="pill-login-btn admin-pill admin-only hidden">
+            <span class="pill-avatar">A</span>
+            <span id="topAdminLabel">Admin</span>
+          </div>
+        </div>
+      </header>
+
+      <!-- BANNER KUNCI MENU JIKA BELUM LOGIN -->
+      <div id="guestMenuLockBanner" class="guest-lock-banner">
+        <div>
+          <strong>&#128274; Akses Menu Terkunci:</strong> Seluruh menu portal (Home, Pendaftaran RAT, Materi RAT, Tanya Jawab, &amp; Doorprize) hanya dapat diakses setelah Anda login sebagai Anggota atau Admin.
+        </div>
+        <button type="button" id="btnBannerLoginNow" class="btn btn-sm btn-primary">&#128272; Login Sekarang</button>
+      </div>
+
+      <!-- VIEW 1: HOME (BENTO GRID) -->
+      <section id="view-home" class="panel-section">
+        <div class="home-bento-top">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3 class="card-title">Galeri &amp; Dokumentasi RAT</h3>
+                <div class="card-subtitle">Koperasi Konsumen Usaha Bersama SAI</div>
+              </div>
+              <div style="display:flex; align-items:center; gap:8px; font-size:0.74rem; color:#64748b;">
+                <span><span style="color:#16a34a;">&#9679;</span> Hijau</span>
+                <span><span style="color:#f59e0b;">&#9679;</span> Gold</span>
+                <span class="badge badge-soft">RAT 2026</span>
+              </div>
+            </div>
+
+            <div class="slideshow-container">
+              <div id="slidesTrack">
+                <div class="slide-item active">
+                  <div class="slide-welcome-banner">
+                    <h3>Selamat Datang di Portal RAT Koperasi Konsumen Usaha Bersama SAI</h3>
+                    <p>Silakan login terlebih dahulu untuk membuka akses pendaftaran RAT, membaca Tata Tertib &amp; LPJ RAT, menyampaikan aspirasi, atau memantau undian doorprize.</p>
+                  </div>
+                </div>
+              </div>
+              <button type="button" class="slide-nav-btn slide-prev hidden" id="btnPrevSlide">&#10094;</button>
+              <button type="button" class="slide-nav-btn slide-next hidden" id="btnNextSlide">&#10095;</button>
+              <div class="slide-dots" id="slideDots"></div>
+            </div>
+          </div>
+
+          <div class="side-stack">
+            <div class="card mini-stat-card">
+              <div class="mini-stat-icon">&#128218;</div>
+              <div class="mini-stat-info">
+                <h3 id="kpiMateriCount">0 Dokumen</h3>
+                <p>Materi &amp; Tata Tertib RAT</p>
+                <button type="button" onclick="switchView('materi')" class="mini-stat-link">Buka Dokumen &rarr;</button>
+              </div>
+            </div>
+
+            <div class="card mini-stat-card">
+              <div class="mini-stat-icon">&#128172;</div>
+              <div class="mini-stat-info">
+                <h3 id="kpiQaCount">0 Aspirasi</h3>
+                <p>Forum Tanya &amp; Jawab</p>
+                <button type="button" onclick="switchView('qa')" class="mini-stat-link">Kirim Pertanyaan &rarr;</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="home-bento-bottom">
+          <div class="card">
+            <div class="card-header" style="margin-bottom:8px;">
+              <h3 class="card-title">Ringkasan Layanan RAT</h3>
+              <span class="badge badge-success">Live</span>
+            </div>
+            <div class="ring-summary-body">
+              <div class="concentric-graphic">
+                <div class="ring-outer">
+                  <div class="ring-middle">
+                    <div class="ring-inner"></div>
+                  </div>
+                </div>
+              </div>
+              <div class="ring-legend">
+                <div class="ring-legend-item">
+                  <span class="legend-dot" style="background:#22c55e;"></span>Konfirmasi Pra-RAT
+                  <strong id="donutRegVal">0 Orang</strong>
+                </div>
+                <div class="ring-legend-item">
+                  <span class="legend-dot" style="background:#16a34a;"></span>Dokumen RAT
+                  <strong id="donutMateriVal">0 File</strong>
+                </div>
+                <div class="ring-legend-item">
+                  <span class="legend-dot" style="background:#f59e0b;"></span>Pemenang Undian
+                  <strong id="donutWinnerVal">0 Orang</strong>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header" style="margin-bottom:10px;">
+              <h3 class="card-title">Susunan Acara RAT</h3>
+              <span class="badge badge-soft">Rundown</span>
+            </div>
+            <div class="rundown-inner-box" id="displayRundownList">
+              <p class="small muted">Memuat susunan acara...</p>
+            </div>
+          </div>
+
+          <div class="agenda-tilted-card">
+            <h4>Agenda RAT Koperasi Konsumen Usaha Bersama SAI</h4>
+            <div class="rat-stamp-box">RAT</div>
+            <div>
+              <div class="agenda-status-title" id="regCardStatusLabel">Pendaftaran RAT Dibuka</div>
+              <div class="agenda-status-sub" id="regCardSubLabel">Daftar Hadir / Perwakilan Kuasa</div>
+            </div>
+            <button type="button" id="btnCardRegAction" onclick="switchView('registrasi')" class="btn-gold-cta">
+              &#128221; Isi Pendaftaran RAT
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: PENDAFTARAN RAT -->
+      <section id="view-registrasi" class="panel-section hidden">
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">&#128221; Pendaftaran Rapat Anggota Tahunan (RAT)</h3>
+            <span class="badge badge-success" id="regStatusBadge">Sesi Pendaftaran Dibuka</span>
+          </div>
+          <p class="muted small mb-1">
+            Tahap pendaftaran kehadiran untuk mendata anggota yang akan hadir langsung atau berhalangan hadir dan diwakilkan
+          </p>
+
+          <div id="regClosedAlert" class="hidden" style="background:#fef3c7; border:1px solid #f59e0b; padding:14px; border-radius:10px; color:#92400e; font-weight:700; margin-bottom:14px;">
+            &#128274; Sesi Pendaftaran RAT sedang ditutup/dikunci oleh panitia.
+          </div>
+
+          <div id="regLoginGateBox" style="background:#f8fafc; border:1.5px dashed #cbd5e1; border-radius:12px; padding:24px; text-align:center;">
+            <div style="font-size:2.2rem;">&#128272;</div>
+            <h4 class="mt-1">Login Diperlukan untuk Pendaftaran RAT</h4>
+            <p class="small muted mt-1" style="max-width:480px; margin-left:auto; margin-right:auto;">
+              Silakan login menggunakan <strong>Username / NIK 6 digit</strong> dan <strong>Password</strong> Anda terlebih dahulu.
+            </p>
+            <button type="button" id="btnRegGoLogin" class="btn btn-primary mt-1">&#128272; Login Sekarang untuk Mendaftar RAT</button>
+          </div>
+
+          <div id="verifyBox" class="hidden" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:16px;">
+            <div class="flex-between">
+              <div>
+                <span class="small muted">Data Anggota Terautentikasi:</span>
+                <h3 id="verNama" style="color:#14532d; margin-top:2px;">-</h3>
+                <p class="small">NIK: <strong id="verNik">-</strong> &bull; Divisi: <strong id="verDivisi">-</strong></p>
+              </div>
+              <span id="verStatusBadge" class="badge badge-primary">Belum Terdaftar</span>
+            </div>
+
+            <div id="verDetailRow" class="mt-1 hidden" style="padding-top:10px; border-top:1px dashed #cbd5e1;">
+              <p class="small" id="verDetailText"></p>
+            </div>
+
+            <div id="verOverLimitAlert" class="alert-danger-note hidden"></div>
+
+            <div id="actionButtonsGroup" class="mt-2 hidden">
+              <label style="font-weight:700; font-size:0.9rem;">Pilih Konfirmasi Kehadiran Anda:</label>
+              <div class="grid-2 mt-1">
+                <button type="button" id="btnPilihHadir" class="btn btn-success">&#9989; Daftar Hadir Sendiri</button>
+                <button type="button" id="btnPilihTidakHadir" class="btn btn-accent">&#129309; Tidak Hadir (Diwakilkan)</button>
+              </div>
+            </div>
+
+            <div id="hadirSelectionBox" class="hidden mt-2" style="background:#f0fdf4; border:1.5px solid #86efac; border-radius:10px; padding:14px;">
+              <h4 style="color:#14532d;">Lengkapi Data Konfirmasi Kehadiran</h4>
+              <p class="small muted mt-1">Nomor HP akan diperbarui ke data master anggota koperasi.</p>
+              <div class="grid-2 mt-1">
+                <div class="form-group" style="margin-bottom:0;">
+                  <label for="inputHadirNoHp">Nomor HP / WhatsApp Aktif <span class="text-danger">*</span></label>
+                  <input type="tel" id="inputHadirNoHp" class="form-control" placeholder="Contoh: 081234567890" />
+                </div>
+                <div class="form-group" style="margin-bottom:0;">
+                  <label for="selectHadirCdt">Apakah Anda sedang CDT? <span class="text-danger">*</span></label>
+                  <select id="selectHadirCdt" class="form-control">
+                    <option value="">-- Pilih Jawaban --</option>
+                    <option value="Tidak">Tidak (Sedang Bekerja / Aktif)</option>
+                    <option value="Ya">Ya (Sedang CDT)</option>
+                  </select>
+                </div>
+              </div>
+
+              <label style="display:flex; align-items:flex-start; gap:8px; margin-top:12px; font-size:0.88rem; font-weight:600; color:#14532d; cursor:pointer;">
+                <input type="checkbox" id="chkPernyataanHadir" style="margin-top:3px; width:16px; height:16px; flex-shrink:0;" required />
+                <span>Saya bersedia mengikuti rangkaian acara Rapat Anggota Tahunan Koperasi Konsumen Usaha Bersama SAI sampai selesai dengan tertib.</span>
+              </label>
+
+              <div class="flex-between mt-2">
+                <button type="button" id="btnConfirmHadir" class="btn btn-success">&#10004; Simpan Konfirmasi Hadir</button>
+                <button type="button" id="btnBatalHadir" class="btn btn-outline btn-sm">Batal</button>
+              </div>
+            </div>
+
+            <div id="proxySelectionBox" class="hidden mt-2" style="background:#fffbeb; border:1px solid #fde68a; border-radius:10px; padding:14px;">
+              <h4 style="color:#92400e;">Pilih Anggota yang Mewakili Anda</h4>
+              <p class="small muted mt-1">Ketik sebagian <strong>Nama</strong> atau <strong>NIK</strong> anggota wakil (tidak harus 6 digit):</p>
+              <div class="input-row mt-1">
+                <input type="text" id="inputCariWakil" class="form-control" placeholder="Ketik Nama atau NIK anggota wakil..." />
+                <button type="button" id="btnCariWakil" class="btn btn-primary">Cari Wakil</button>
+              </div>
+              <div id="hasilCariWakil" class="mt-1"></div>
+
+              <div id="selectedWakilBox" class="hidden mt-1" style="background:#fff; border:1.5px solid #16a34a; border-radius:8px; padding:12px;">
+                <p class="small"><strong>Anggota Wakil Terpilih:</strong></p>
+                <p class="mt-1"><strong id="selWakilNama">-</strong> (<span id="selWakilNik">-</span>) &bull; Divisi: <span id="selWakilDivisi">-</span></p>
+                <p class="small muted mt-1">Akumulasi Kuasa Pemegang Akhir: <strong id="selWakilKuota">0/10 orang</strong></p>
+                <p class="small mt-1" id="selWakilChainNote" style="color:#92400e;"></p>
+                <div id="selWakilOverLimitWarn" class="alert-danger-note hidden"></div>
+
+                <label style="display:flex; align-items:flex-start; gap:8px; margin-top:10px; font-size:0.88rem; font-weight:600; color:#14532d; cursor:pointer;">
+                  <input type="checkbox" id="chkPernyataanKuasa" style="margin-top:3px; width:16px; height:16px; flex-shrink:0;" required />
+                  <span id="lblPernyataanKuasa">Saya memberikan kuasa kepada '-' untuk mewakili saya.</span>
+                </label>
+
+                <div class="flex-between mt-1">
+                  <button type="button" id="btnConfirmTidakHadir" class="btn btn-success btn-sm">&#10004; Simpan Konfirmasi Diwakilkan</button>
+                  <button type="button" id="btnBatalWakil" class="btn btn-outline btn-sm">Ganti Wakil</button>
+                </div>
+              </div>
+            </div>
+
+            <p id="regMessage" class="mt-1"></p>
+          </div>
+        </div>
+
+        <div id="mySummaryCard" class="card hidden">
+          <div class="card-header">
+            <h3 class="card-title">&#128203; Ringkasan Status Pendaftaran Anda</h3>
+            <span id="mySummaryBadge" class="badge badge-success">Terdaftar</span>
+          </div>
+          <p><strong id="mySummaryNama">-</strong></p>
+          <p class="small muted mt-1" id="mySummaryInfo">-</p>
+          <div id="myOverLimitNote" class="alert-danger-note hidden"></div>
+          <div id="myProxyListBox" class="hidden mt-2">
+            <h4 class="small" style="color:#14532d;">Daftar Anggota yang Anda Wakili (<span id="myProxyCount">0</span> Orang):</h4>
+            <ul id="myProxyUl" class="small mt-1" style="padding-left:18px; line-height:1.7;"></ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: MATERI & TATA TERTIB RAT -->
+      <section id="view-materi" class="panel-section hidden">
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">&#128196; Materi &amp; Tata Tertib Rapat Anggota Tahunan</h3>
+            <button type="button" onclick="loadMaterialsData()" class="btn btn-sm btn-outline">&#8635; Segarkan</button>
+          </div>
+
+          <!-- Dropdown kategori dokumen -->
+          <select id="materiMobileSelect" class="form-control mb-2" style="max-width:360px;" onchange="pilihMateriMobile(this.value)">
+            <option value="ALL">Semua Dokumen</option>
+            <option value="Tata Tertib RAT">Tata Tertib RAT</option>
+            <option value="LPJ Pengurus">LPJ Pengurus</option>
+            <option value="Laporan Pengawas">Laporan Pengawas</option>
+            <option value="RK &amp; RAPB">RK &amp; RAPB</option>
+            <option value="Dokumen Lainnya">Dokumen Lainnya</option>
+          </select>
+
+          <div id="materiGroupedContainer">
+            <p class="muted">Memuat dokumen materi &amp; tata tertib...</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: TANYA & JAWAB -->
+      <section id="view-qa" class="panel-section hidden">
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">&#128172; Ajukan Pertanyaan / Usulan RAT</h3>
+            <span class="badge badge-primary">Terlindungi Privasi</span>
+          </div>
+          <form id="formQa">
+            <div class="grid-2">
+              <div class="form-group">
+                <label for="qaNama">Nama Anggota</label>
+                <input type="text" id="qaNama" class="form-control" required placeholder="Nama lengkap Anda" />
+              </div>
+              <div class="form-group">
+                <label for="qaNik">NIK Anggota</label>
+                <input type="text" id="qaNik" class="form-control" required placeholder="Masukkan NIK" />
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="qaText">Pertanyaan / Saran untuk Pengurus atau Pengawas</label>
+              <textarea id="qaText" class="form-control" rows="3" required placeholder="Tuliskan pertanyaan Anda dengan jelas..."></textarea>
+            </div>
+            <button type="submit" id="btnSubmitQa" class="btn btn-primary">&#128228; Kirim Pertanyaan</button>
+            <p id="qaFeedback" class="mt-1"></p>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">Daftar Tanya &amp; Jawab Masuk</h3>
+            <button type="button" onclick="loadQaData()" class="btn btn-sm btn-outline">&#8635; Segarkan</button>
+          </div>
+          <div id="qaListContainer">
+            <p class="muted">Memuat daftar pertanyaan...</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 5: DOORPRIZE RAT -->
+      <section id="view-doorprize" class="panel-section hidden">
+        <div class="card admin-only hidden" style="border-left:5px solid #f59e0b; background:#fffbeb;">
+          <div class="card-header">
+            <div>
+              <h3 class="card-title">&#127922; Panel Kontrol Pengundian Doorprize (Mode Admin)</h3>
+              <p class="small muted">Pilih batch hadiah yang akan diundi, tekan <strong>START UNDI 1 BATCH</strong>, atau gunakan <strong>Combo Box Reset</strong>.</p>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+              <button type="button" id="btnExportWinners" class="btn btn-sm btn-success">&#128229; Export Pemenang</button>
+              <div style="display:flex; gap:6px; align-items:center; background:#fee2e2; padding:4px 8px; border-radius:10px; border:1px solid #fca5a5;">
+                <select id="selectResetBatch" class="form-control" style="width:auto; min-width:170px; padding:5px 10px; font-size:0.8rem;">
+                  <option value="none">-- Pilih Reset (None) --</option>
+                  <option value="ALL">⚠️ RESET ALL (Semua Batch)</option>
+                </select>
+                <button type="button" id="btnResetBatchDoorprize" class="btn btn-sm btn-danger">&#128260; Reset</button>
+              </div>
+            </div>
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label class="small">Pilih Hadiah / Batch yang Akan Diundi</label>
+            <div class="input-row mt-1">
+              <select id="selectDrawBatch" class="form-control"></select>
+              <button type="button" id="btnStartDraw" class="btn btn-accent">&#127922; START UNDI 1 BATCH</button>
+              <button type="button" id="btnStandbyDraw" class="btn btn-secondary">&#9208;&#65039; Standby</button>
+            </div>
+            <p class="small muted mt-1" id="batchInfoSummary">Pilih batch hadiah terlebih dahulu.</p>
+          </div>
+        </div>
+
+        <div class="card stage-box" id="doorprizeStageBox">
+          <button type="button" id="btnToggleStageFullscreen" class="btn-stage-fullscreen" title="Mode Layar Penuh">
+            &#x26F6; Layar Penuh
+          </button>
+
+          <span class="badge badge-gold" id="liveBatchBadge">STANDBY</span>
+          <h3 id="livePrizeName" class="mt-1">Doorprize RAT Koperasi Konsumen Usaha Bersama SAI</h3>
+          <img id="livePrizeImg" class="prize-preview hidden" alt="Hadiah" />
+
+          <div id="liveSingleStage">
+            <div class="winner-nik" id="liveRollNik">------</div>
+            <div class="winner-name" id="liveRollNama">SEDANG MENUNGGU UNDIAN</div>
+            <div class="winner-div" id="liveRollDivisi">Harap tunggu panitia memulai sesi pengundian</div>
+          </div>
+
+          <div id="liveBatchWinnersList" class="batch-winners-grid hidden"></div>
+
+          <!-- Tombol Undi Khusus Admin di Dalam Layar Hijau -->
+          <div style="margin-top: 24px;">
+            <button type="button" id="btnStageStartDraw" class="btn btn-accent hidden" style="padding: 12px 28px; font-size: 1rem; font-weight: 800; width: auto; display: inline-flex; align-items: center; gap: 8px; box-shadow: 0 6px 16px rgba(0,0,0,0.3);">
+              &#127922; Mulai Undi
+            </button>
+          </div>
+        </div>
+
+        <div class="card admin-only hidden" style="background:#f0fdf4; border:2px solid #16a34a;">
+          <div class="flex-between">
+            <h3 class="card-title" style="color:#14532d;">&#9989; Verifikasi Scan ID Card / NIK Pengambilan Hadiah</h3>
+            <span class="badge badge-success" id="claimedProgressBadge">0 / 0 Sudah Diambil</span>
+          </div>
+          <div class="input-row mt-1">
+            <input type="text" id="inputScanClaimNik" class="form-control" placeholder="Scan ID Card atau ketik NIK pemenang..." autocomplete="off" />
+            <button type="button" id="btnVerifyClaimScan" class="btn btn-success">&#10004; Verifikasi Ambil Hadiah</button>
+          </div>
+          <div id="scanClaimAlert" class="mt-1"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">&#127942; Rekap Pemenang Doorprize RAT</h3>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+              <input type="text" id="searchWinnersDoorprize" class="form-control" style="width:230px;" placeholder="Cari NIK / Nama / Batch / Hadiah..." />
+              <button type="button" onclick="loadPublicWinners()" class="btn btn-sm btn-outline">&#8635; Segarkan</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>No</th>
+                  <th>NIK</th>
+                  <th>Nama Pemenang</th>
+                  <th>Divisi</th>
+                  <th>Batch &amp; Hadiah</th>
+                  <th>Gambar</th>
+                  <th>Status Ambil</th>
+                  <th class="admin-only hidden">Aksi Admin</th>
+                </tr>
+              </thead>
+              <tbody id="publicWinnersBody">
+                <tr><td colspan="8" class="text-center muted">Belum ada pemenang doorprize.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 6: PRESENSI HARI-H (ADMIN ONLY) -->
+      <section id="view-presensi" class="panel-section hidden">
+        <div class="card" style="border-left:5px solid #16a34a; background:#f0fdf4;">
+          <div class="flex-between">
+            <div>
+              <h3 class="card-title">&#128179; Meja Presensi Kehadiran Hari-H (Scan ID Card / Input NIK)</h3>
+              <p class="small muted mt-1">
+                Peserta <strong>wajib sudah terdaftar di Pendaftaran RAT (Tahap 1)</strong> sebelum melakukan presensi hari-H.
+              </p>
+            </div>
+            <span class="badge badge-success">Tahap 2: Hari-H RAT</span>
+          </div>
+
+          <div class="input-row mt-1">
+            <input type="text" id="inputCheckInNik" class="form-control" placeholder="Scan Barcode / RFID ID Card atau ketik NIK peserta lalu tekan Enter..." autocomplete="off" />
+            <button type="button" id="btnProcessCheckIn" class="btn btn-success">&#9989; Catat Presensi Hadir</button>
+          </div>
+          <div id="checkInFeedbackBox" class="mt-1"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">&#128202; Monitoring Kuorum Rapat Anggota Tahunan</h3>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button type="button" onclick="loadPresensiData()" class="btn btn-sm btn-outline">Segarkan Data</button>
+              <button type="button" id="btnExportPresensi" class="btn btn-sm btn-primary">&#128229; Export Excel Rekap</button>
+              <button type="button" id="btnResetAllPresensi" class="btn btn-sm btn-danger">&#128465;&#65039; Hapus Semua Presensi</button>
+            </div>
+          </div>
+
+          <div class="kpi-grid" style="grid-template-columns: repeat(4, 1fr);">
+            <div class="card" style="background:#f8fafc; margin-bottom:0; box-shadow:none; border:1px solid #e2e8f0;">
+              <span class="small muted">Total Anggota Aktif</span>
+              <div class="kpi-val" id="statTotal">0</div>
+              <span class="small muted">Master Database</span>
+            </div>
+            <div class="card" style="background:#eff6ff; margin-bottom:0; box-shadow:none; border:1px solid #bfdbfe;">
+              <span class="small muted">Pendaftaran RAT (Tahap 1)</span>
+              <div class="kpi-val" style="color:#1d4ed8;" id="statTerdaftarReg">0</div>
+              <span class="small muted" id="statSubRegDetail">0 Daftar Hadir &bull; 0 Kuasa</span>
+            </div>
+            <div class="card" style="background:#f0fdf4; margin-bottom:0; box-shadow:none; border:1px solid #bbf7d0;">
+              <span class="small muted">Hadir Fisik Hari-H (Tahap 2)</span>
+              <div class="kpi-val text-success" id="statHadirFisik">0</div>
+              <span class="small muted">Pool Sah Doorprize</span>
+            </div>
+            <div class="card" style="background:#fffbeb; margin-bottom:0; box-shadow:none; border:1px solid #fde68a;">
+              <span class="small muted">Total Suara Kuorum Sah</span>
+              <div class="kpi-val" style="color:#b45309;" id="statKuorumTotal">0 (0%)</div>
+              <span class="small muted" id="statKuorumDetail">0 Fisik + 0 Kuasa Sah</span>
+            </div>
+          </div>
+
+          <div class="progress-wrap mt-2">
+            <div class="progress-bar" id="kuorumBar">0%</div>
+          </div>
+          <p class="text-center mt-1" id="kuorumStatusText" style="font-weight:700;">Memuat status kuorum...</p>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">&#129309; Rekap Pemegang Kuasa Perwakilan</h3>
+            <div>
+              <span id="overLimitCountBadge" class="badge badge-danger hidden">0 Over Limit (&gt;10)</span>
+              <span class="badge badge-gold" id="totalWakilBadge">0 Pemegang Kuasa</span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>NIK Pemegang Kuasa</th>
+                  <th>Nama &amp; Divisi Wakil</th>
+                  <th>Status Presensi Wakil</th>
+                  <th>Total Diwakili</th>
+                  <th>Rincian Pemberi Kuasa</th>
+                </tr>
+              </thead>
+              <tbody id="proxySummaryBody">
+                <tr><td colspan="5" class="text-center muted">Memuat data perwakilan...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">Daftar Status Pendaftaran &amp; Presensi Anggota</h3>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <select id="filterStatus" class="form-control" style="width:auto;">
+                <option value="all">Semua Status</option>
+                <option value="checked_in">Sudah Presensi Hari-H</option>
+                <option value="daftar_hadir_belum_checkin">Terdaftar Hadir (Belum Presensi)</option>
+                <option value="mewakilkan">Tidak Hadir (Diwakilkan)</option>
+                <option value="belum_daftar">Belum Daftar RAT</option>
+              </select>
+              <input type="text" id="searchPresensi" class="form-control" style="width:220px;" placeholder="Cari NIK / Nama / Divisi..." />
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>NIK</th>
+                  <th>Nama Anggota</th>
+                  <th>Divisi</th>
+                  <th>No. HP</th>
+                  <th>Tahap 1 (Pendaftaran)</th>
+                  <th>Tahap 2 (Presensi Hari-H)</th>
+                  <th>Keterangan / Kuasa</th>
+                </tr>
+              </thead>
+              <tbody id="presensiTableBody">
+                <tr><td colspan="7" class="text-center muted">Memuat data...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 7: AMBIL BINGKISAN (ADMIN ONLY) -->
+      <section id="view-bingkisan" class="panel-section hidden">
+        <div class="card" style="border-left:5px solid #f59e0b; background:#fffbeb;">
+          <div class="flex-between">
+            <div>
+              <h3 class="card-title">&#128717;&#65039; Meja Pengambilan Bingkisan Peserta Hadir RAT</h3>
+              <p class="small muted mt-1">Hanya peserta yang <strong>sudah Presensi Hari-H</strong> yang berhak mengambil bingkisan (1x per anggota).</p>
+            </div>
+            <span class="badge badge-gold">Kontrol Bingkisan</span>
+          </div>
+
+          <div class="input-row mt-1">
+            <input type="text" id="inputScanBingkisanNik" class="form-control" placeholder="Scan ID Card atau ketik NIK peserta lalu tekan Enter..." autocomplete="off" />
+            <button type="button" id="btnProcessBingkisan" class="btn btn-accent">&#128717;&#65039; Catat Ambil Bingkisan</button>
+          </div>
+          <div id="bingkisanFeedbackBox" class="mt-1"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">&#128202; Monitoring Distribusi Bingkisan RAT</h3>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button type="button" onclick="loadBingkisanData()" class="btn btn-sm btn-outline">Segarkan Data</button>
+              <button type="button" id="btnExportBingkisan" class="btn btn-sm btn-primary">&#128229; Export Excel Bingkisan</button>
+            </div>
+          </div>
+
+          <div class="kpi-grid" style="grid-template-columns: repeat(3, 1fr);">
+            <div class="card" style="background:#f0fdf4; margin-bottom:0; box-shadow:none; border:1px solid #bbf7d0;">
+              <span class="small muted">Total Peserta Hadir Hari-H (Berhak)</span>
+              <div class="kpi-val text-success" id="statBingkisanEligible">0</div>
+            </div>
+            <div class="card" style="background:#eff6ff; margin-bottom:0; box-shadow:none; border:1px solid #bfdbfe;">
+              <span class="small muted">Bingkisan Sudah Diambil</span>
+              <div class="kpi-val" style="color:#1d4ed8;" id="statBingkisanTaken">0</div>
+            </div>
+            <div class="card" style="background:#fffbeb; margin-bottom:0; box-shadow:none; border:1px solid #fde68a;">
+              <span class="small muted">Sisa Belum Diambil</span>
+              <div class="kpi-val" style="color:#b45309;" id="statBingkisanRemaining">0</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">Daftar Penerima Bingkisan</h3>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <select id="filterBingkisanStatus" class="form-control" style="width:auto;">
+                <option value="all">Semua Peserta Hadir</option>
+                <option value="belum">Belum Ambil Bingkisan</option>
+                <option value="sudah">Sudah Ambil Bingkisan</option>
+              </select>
+              <input type="text" id="searchBingkisan" class="form-control" style="width:220px;" placeholder="Cari NIK / Nama / Divisi..." />
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>No</th>
+                  <th>NIK</th>
+                  <th>Nama Anggota</th>
+                  <th>Divisi</th>
+                  <th>Jam Presensi Hadir</th>
+                  <th>Status Bingkisan</th>
+                  <th>Aksi</th>
+                </tr>
+              </thead>
+              <tbody id="bingkisanTableBody">
+                <tr><td colspan="7" class="text-center muted">Memuat data peserta hadir...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 8: MANAGEMENT ADMIN -->
+      <section id="view-admin" class="panel-section hidden">
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">1. Galeri Dokumentasi (Cloudinary) &amp; Informasi Beranda</h3>
+          </div>
+          <div class="grid-2">
+            <div>
+              <h4 class="mb-1">Upload Foto Galeri (Slideshow Beranda)</h4>
+              <div class="form-group">
+                <label>Pilih Foto (JPG/PNG - Diunggah ke Cloudinary)</label>
+                <input type="file" id="admGalleryFile" accept="image/*" class="form-control" />
+              </div>
+              <div class="form-group">
+                <label>Keterangan Foto (Caption)</label>
+                <input type="text" id="admGalleryCaption" class="form-control" placeholder="Contoh: Pembukaan RAT 2026" />
+              </div>
+              <button type="button" id="btnUploadGalleryPhoto" class="btn btn-primary">+ Unggah Foto ke Galeri</button>
+              <div id="adminGalleryList" class="gallery-admin-grid"></div>
+            </div>
+
+            <div>
+              <h4 class="mb-1">Pengaturan Sambutan, Rundown &amp; Kunci Pendaftaran</h4>
+              <div class="form-group">
+                <label>Judul Utama Beranda</label>
+                <input type="text" id="admJudulAcara" class="form-control" />
+              </div>
+              <div class="form-group">
+                <label>Teks Sambutan Singkat</label>
+                <input type="text" id="admSambutan" class="form-control" />
+              </div>
+              <div class="form-group">
+                <label>Rundown Acara (1 baris per agenda — kosongkan untuk menghapus)</label>
+                <textarea id="admRundown" class="form-control" rows="4"></textarea>
+              </div>
+              <div class="grid-2">
+                <div class="form-group">
+                  <label>Target Kuorum Sah (%)</label>
+                  <input type="number" id="admTargetKuorum" class="form-control" value="50" min="1" max="100" />
+                </div>
+                <div class="form-group">
+                  <label>Status Pendaftaran RAT</label>
+                  <select id="admRegOpen" class="form-control">
+                    <option value="true">Dibuka (Bisa Daftar / Diwakilkan)</option>
+                    <option value="false">Ditutup / Dikunci Panitia</option>
+                  </select>
+                </div>
+              </div>
+              <button type="button" id="btnSaveHomeConfig" class="btn btn-success">&#128190; Simpan Informasi &amp; Pengaturan</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. MASTER ANGGOTA, REGISTRASI, PRESENSI & HAPUS DATA -->
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">2. Master Database Anggota &amp; Kelola Data</h3>
+          </div>
+
+          <!-- 2.1 MASTER ANGGOTA -->
+          <div style="padding:14px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px;">
+            <div class="flex-between">
+              <div>
+                <h4 style="color:#0f172a; font-size:0.95rem;">1. Upload Master Anggota (Excel)</h4>
+                <p class="small muted">Kolom: <strong>NIK</strong>, <strong>NAMA</strong>, <strong>DIVISI</strong> (opsional: <strong>NO_HP</strong>). Tidak mereset anggota yang sudah registrasi.</p>
+              </div>
+              <button type="button" id="btnDownloadTemplateMember" class="btn btn-sm btn-outline">Unduh Template Excel</button>
+            </div>
+            <div class="input-row mt-1">
+              <input type="file" id="fileMasterExcel" accept=".xlsx,.xls" class="form-control" />
+              <button type="button" id="btnUploadMaster" class="btn btn-primary">Upload Master Anggota</button>
+            </div>
+          </div>
+
+          <!-- 2.2 UPLOAD MANUAL REGISTRASI -->
+          <div style="margin-top:14px; padding:14px; background:#eff6ff; border:1px solid #93c5fd; border-radius:10px;">
+            <div class="flex-between">
+              <div>
+                <h4 style="color:#1e3a8a; font-size:0.95rem;">2. Upload Manual Registrasi / Pendaftaran RAT (Excel)</h4>
+                <p class="small muted">Kolom wajib: <strong>NIK</strong>, <strong>STATUS</strong> (<code>hadir</code> / <code>mewakilkan</code>). Opsional: <strong>NO_HP</strong>, <strong>CDT</strong> (Ya/Tidak), <strong>WAKIL_NIK</strong> (jika mewakilkan).</p>
+              </div>
+              <button type="button" id="btnDownloadTemplateRegistrasi" class="btn btn-sm btn-outline">Unduh Template Excel</button>
+            </div>
+            <div class="input-row mt-1">
+              <input type="file" id="fileUploadManualRegistrasi" accept=".xlsx,.xls" class="form-control" />
+              <button type="button" id="btnUploadManualRegistrasi" class="btn btn-primary">Upload &amp; Terapkan Registrasi</button>
+            </div>
+            <div id="uploadRegistrasiFeedback" class="mt-1"></div>
+          </div>
+
+          <!-- 2.3 UPLOAD MANUAL PRESENSI -->
+          <div style="margin-top:14px; padding:14px; background:#f0fdf4; border:1px solid #86efac; border-radius:10px;">
+            <div class="flex-between">
+              <div>
+                <h4 style="color:#14532d; font-size:0.95rem;">3. Upload Manual Backup Presensi Kehadiran (Excel)</h4>
+                <p class="small muted">Kolom wajib: <strong>NIK</strong> (opsional: <strong>WAKTU</strong>). Hanya memperbarui anggota yang <strong>sudah registrasi Hadir</strong>.</p>
+              </div>
+              <button type="button" id="btnDownloadTemplatePresensi" class="btn btn-sm btn-outline">Unduh Template Excel</button>
+            </div>
+            <div class="input-row mt-1">
+              <input type="file" id="fileUploadManualPresensi" accept=".xlsx,.xls" class="form-control" />
+              <button type="button" id="btnUploadManualPresensi" class="btn btn-success">Upload &amp; Terapkan Presensi</button>
+            </div>
+            <div id="uploadPresensiFeedback" class="mt-1"></div>
+          </div>
+
+          <!-- 2.4 HAPUS DATA ANGGOTA & RESET -->
+          <div style="margin-top:14px; background:#fef2f2; border:1px solid #fecaca; border-radius:10px; padding:14px;">
+            <h4 style="color:#991b1b; font-size:0.95rem; margin-bottom:8px;">4. Hapus Data Anggota &amp; Reset Presensi</h4>
+            <div class="grid-2">
+              <div>
+                <label class="small" style="font-weight:700; color:#991b1b;">Hapus Data Anggota Tertentu (NIK)</label>
+                <div class="input-row mt-1">
+                  <input type="text" id="delSingleNik" class="form-control" placeholder="Ketik NIK anggota..." />
+                  <button type="button" id="btnDeleteSingleMember" class="btn btn-danger btn-sm">Hapus 1 Anggota</button>
+                </div>
+              </div>
+              <div style="display:flex; flex-direction:column; justify-content:space-between;">
+                <label class="small" style="font-weight:700; color:#991b1b;">Reset Data Presensi / Hapus Seluruh Master</label>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:6px;">
+                  <button type="button" id="btnResetAllPresensiAdmin" class="btn btn-accent btn-sm">&#128260; Hapus Semua Presensi</button>
+                  <button type="button" id="btnDeleteAllMembers" class="btn btn-danger btn-sm">&#128465;&#65039; Hapus Semua Master</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <p class="small mt-1" id="masterStatsInfo" style="font-weight:700;">Memuat statistik database...</p>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">3. Kelola Materi &amp; Tata Tertib RAT</h3>
+          </div>
+          <div class="grid-3">
+            <div class="form-group">
+              <label>Kategori Dokumen</label>
+              <select id="matKategori" class="form-control">
+                <option value="Tata Tertib RAT">Tata Tertib RAT</option>
+                <option value="LPJ Pengurus">LPJ Pengurus</option>
+                <option value="Laporan Pengawas">Laporan Pengawas</option>
+                <option value="RK &amp; RAPB">RK &amp; RAPB</option>
+                <option value="Dokumen Lainnya">Dokumen Lainnya</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Judul Dokumen</label>
+              <input type="text" id="matJudul" class="form-control" placeholder="Contoh: Tata Tertib RAT 2026" />
+            </div>
+            <div class="form-group">
+              <label>Tautan File (Google Drive / PDF)</label>
+              <input type="url" id="matUrl" class="form-control" placeholder="https://drive.google.com/..." />
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Deskripsi Singkat</label>
+            <input type="text" id="matDesc" class="form-control" placeholder="Keterangan isi dokumen..." />
+          </div>
+          <button type="button" id="btnAddMateri" class="btn btn-primary">+ Tambah Dokumen RAT</button>
+
+          <div class="table-wrap mt-2">
+            <table>
+              <thead>
+                <tr>
+                  <th>Kategori</th>
+                  <th>Judul Dokumen</th>
+                  <th>Tautan</th>
+                  <th>Aksi</th>
+                </tr>
+              </thead>
+              <tbody id="adminMateriTableBody">
+                <tr><td colspan="4" class="text-center muted">Belum ada dokumen RAT.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">4. Upload Daftar Hadiah Doorprize</h3>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button type="button" id="btnDownloadTemplatePrize" class="btn btn-sm btn-outline">Template Hadiah</button>
+              <button type="button" onclick="switchView('doorprize')" class="btn btn-sm btn-accent">&#127873; Buka Menu Pengundian &rarr;</button>
+            </div>
+          </div>
+          <div class="input-row">
+            <input type="file" id="filePrizeExcel" accept=".xlsx,.xls" class="form-control" />
+            <button type="button" id="btnUploadPrizes" class="btn btn-primary">Upload Hadiah (Timpa Data Lama)</button>
+          </div>
+          <div class="table-wrap mt-2">
+            <table>
+              <thead>
+                <tr>
+                  <th>Batch</th>
+                  <th>Nama Hadiah</th>
+                  <th>Total Qty</th>
+                  <th>Sudah Diundi</th>
+                  <th>Sisa Stok</th>
+                </tr>
+              </thead>
+              <tbody id="adminUploadedPrizesBody">
+                <tr><td colspan="5" class="text-center muted">Belum ada daftar hadiah yang diunggah.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- URUTAN 1: PUSAT DOWNLOAD LAPORAN EXCEL & REKAP RAT -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3 class="card-title">&#128229; Pusat Download Laporan Excel &amp; Rekap RAT</h3>
+              <p class="small muted">Unduh data master, status registrasi, presensi, bingkisan, dan doorprize.</p>
+            </div>
+            <button type="button" onclick="loadRegisteredParticipantsAdmin()" class="btn btn-sm btn-outline">&#8635; Refresh Data</button>
+          </div>
+          <div style="display:flex; flex-wrap:wrap; gap:8px;">
+            <button type="button" class="btn btn-primary btn-sm" id="btnExpMasterAnggota">1. Download Master Anggota</button>
+            <button type="button" class="btn btn-success btn-sm" id="btnExpStatusRegistrasi">2. Download Data Registrasi</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btnExpSudahPresensi">3. Download Sudah Presensi</button>
+            <button type="button" class="btn btn-accent btn-sm" id="btnExpStatusBingkisan">4. Download Data Bingkisan</button>
+            <button type="button" class="btn btn-gold-cta btn-sm" id="btnExpStatusDoorprize" style="width:auto;">5. Download Data Doorprize</button>
+          </div>
+        </div>
+
+        <!-- URUTAN 2: TABEL PESERTA YANG SUDAH DAFTAR RAT -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3 class="card-title">&#128203; Peserta yang Sudah Daftar RAT</h3>
+              <span class="badge badge-success mt-1" id="admRegCountBadge">0 Peserta Terdaftar</span>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <select id="filterAdmRegistered" class="form-control" style="width:auto;">
+                <option value="all">Semua (Hadir &amp; Diwakilkan)</option>
+                <option value="hadir">Hadir Sendiri</option>
+                <option value="mewakilkan">Diwakilkan (Kuasa)</option>
+              </select>
+              <input type="text" id="searchAdmRegistered" class="form-control" placeholder="Cari NIK / Nama / Divisi..." style="width:220px;" />
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>No</th>
+                  <th>NIK</th>
+                  <th>Nama</th>
+                  <th>Divisi</th>
+                  <th>No. HP</th>
+                  <th>Status Daftar</th>
+                  <th>CDT / Wakil</th>
+                  <th>Waktu Daftar</th>
+                  <th>Aksi</th>
+                </tr>
+              </thead>
+              <tbody id="adminRegisteredTableBody">
+                <tr><td colspan="9" class="text-center muted">Memuat data peserta...</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div id="admRegPagination" class="flex-between mt-1" style="flex-wrap:wrap; gap:8px; padding-top:8px; border-top:1px dashed #cbd5e1;">
+            <span class="small muted" id="admRegPageInfo">Menampilkan 0 - 0 dari 0 data</span>
+            <div style="display:flex; gap:6px; align-items:center;">
+              <button type="button" id="btnAdmRegPrev" class="btn btn-sm btn-outline" disabled>&laquo; Prev</button>
+              <span class="badge badge-soft" id="admRegPageNum">Hal 1 / 1</span>
+              <button type="button" id="btnAdmRegNext" class="btn btn-sm btn-outline" disabled>Next &raquo;</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- URUTAN 3: MANAJEMEN AKUN LOGIN & KONTAK ANGGOTA -->
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">&#128273; Manajemen Akun Login &amp; Kontak Anggota</h3>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button type="button" onclick="loadMembersAccountTable()" class="btn btn-sm btn-outline">Segarkan</button>
+              <button type="button" id="btnDownloadAkunExcel" class="btn btn-sm btn-success">&#128229; Download Data Akun (Excel)</button>
+            </div>
+          </div>
+          <div class="input-row mb-1">
+            <input type="text" id="searchAkunAnggota" class="form-control" placeholder="Cari NIK, Nama Anggota, Divisi, No HP, atau Username..." />
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>No</th>
+                  <th>NIK</th>
+                  <th>Nama Anggota</th>
+                  <th>Divisi</th>
+                  <th>No. HP</th>
+                  <th>Username Login</th>
+                  <th>Password Login</th>
+                  <th>Status Akun</th>
+                  <th>Aksi</th>
+                </tr>
+              </thead>
+              <tbody id="adminAkunTableBody">
+                <tr><td colspan="9" class="text-center muted">Memuat daftar akun anggota...</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div id="admAkunPagination" class="flex-between mt-1" style="flex-wrap:wrap; gap:8px; padding-top:8px; border-top:1px dashed #cbd5e1;">
+            <span class="small muted" id="admAkunPageInfo">Menampilkan 0 - 0 dari 0 data</span>
+            <div style="display:flex; gap:6px; align-items:center;">
+              <button type="button" id="btnAdmAkunPrev" class="btn btn-sm btn-outline" disabled>&laquo; Prev</button>
+              <span class="badge badge-soft" id="admAkunPageNum">Hal 1 / 1</span>
+              <button type="button" id="btnAdmAkunNext" class="btn btn-sm btn-outline" disabled>Next &raquo;</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL LOGIN TERPADU -->
+  <div id="unifiedLoginModal" class="modal hidden">
+    <div class="modal-content">
+      <div class="flex-between">
+        <h3>Login Portal Koperasi</h3>
+        <button type="button" id="btnCloseUnifiedLoginModal" class="btn-close" title="Tutup popup">&times;</button>
+      </div>
+      <p class="small muted mt-1">
+        Masukkan <strong>Username / NIK 6 digit</strong> (Anggota) atau <strong>Email</strong> (Admin).
+      </p>
+      <form id="formUnifiedLogin" class="mt-1">
+        <div class="form-group">
+          <label for="unifiedLoginUser">Username / NIK / Email</label>
+          <input type="text" id="unifiedLoginUser" class="form-control" required placeholder="Contoh: 100201 atau admin@k-kubsai.my.id" autocomplete="username" />
+        </div>
+        <div class="form-group">
+          <label for="unifiedLoginPass">Password</label>
+          <input type="password" id="unifiedLoginPass" class="form-control" required placeholder="Masukkan password Anda" autocomplete="current-password" />
+        </div>
+        <p id="unifiedLoginErrorMsg" class="text-danger small hidden"></p>
+        <button type="submit" id="btnSubmitUnifiedLogin" class="btn btn-primary w-100">Masuk</button>
+        <button type="button" id="btnSkipUnifiedLogin" class="btn btn-outline w-100 mt-1">Tutup</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL UBAH AKUN ANGGOTA -->
+  <div id="memberChangeAccountModal" class="modal hidden">
+    <div class="modal-content">
+      <div class="flex-between">
+        <h3>Pengaturan Akun Anggota</h3>
+        <button type="button" id="btnCloseMemberChangeModal" class="btn-close">&times;</button>
+      </div>
+      <form id="formMemberChangeAccount" class="mt-1">
+        <div class="form-group">
+          <label for="editMemberNewUsername">Username Baru</label>
+          <input type="text" id="editMemberNewUsername" class="form-control" required minlength="4" placeholder="Minimal 4 karakter" />
+        </div>
+        <div class="form-group">
+          <label for="editMemberNewPassword">Password Baru</label>
+          <input type="password" id="editMemberNewPassword" class="form-control" required minlength="4" placeholder="Minimal 4 karakter" />
+        </div>
+        <div class="form-group">
+          <label for="editMemberConfirmPassword">Konfirmasi Password Baru</label>
+          <input type="password" id="editMemberConfirmPassword" class="form-control" required minlength="4" placeholder="Ulangi password baru" />
+        </div>
+        <p id="memberChangeErrorMsg" class="text-danger small hidden"></p>
+        <button type="submit" id="btnSaveMemberChange" class="btn btn-primary w-100">&#128190; Simpan Perubahan Akun</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Logika Utama (Cloud Firestore + Cloudinary) -->
+  <script type="module" src="./app.js?v=6"></script>
+
+  <!-- PWA Service Worker & Tombol Install Aplikasi -->
+  <script>
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./sw.js").catch((err) => {
+          console.error("Gagal mendaftarkan Service Worker PWA:", err);
+        });
+      });
+    }
+
+    let deferredPwaPrompt = null;
+    const btnInstallPwa = document.getElementById("btnInstallPwa");
+
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredPwaPrompt = e;
+      btnInstallPwa?.classList.remove("hidden");
+    });
+
+    btnInstallPwa?.addEventListener("click", async () => {
+      if (!deferredPwaPrompt) return;
+      deferredPwaPrompt.prompt();
+      const { outcome } = await deferredPwaPrompt.userChoice;
+      if (outcome === "accepted") btnInstallPwa.classList.add("hidden");
+      deferredPwaPrompt = null;
+    });
+
+    window.addEventListener("appinstalled", () => {
+      btnInstallPwa?.classList.add("hidden");
+      deferredPwaPrompt = null;
+    });
+  </script>
+</body>
+</html>

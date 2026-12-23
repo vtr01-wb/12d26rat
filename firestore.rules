@@ -1,0 +1,72 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAdmin() {
+      return request.auth != null;
+    }
+
+    match /config/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /stats/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+      allow update: if request.resource.data.diff(resource.data).affectedKeys()
+        .hasOnly(['terdaftarRegCount', 'qaCount']);
+    }
+
+    match /cache/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /gallery/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /materials/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /qa/{docId} {
+      allow read: if true;
+      allow create: if true;
+      allow update, delete: if isAdmin();
+    }
+
+    match /members/{nik} {
+      allow read: if true;
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'noHp', 'isCdt', 'waktuDaftar', 'diwakiliOleh',
+          'mewakiliList', 'username', 'password', 'kode', 'isDefaultPass', 'updatedAt'
+        ])
+      );
+    }
+
+    match /doorprize/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /doorprize_prizes/{docId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /doorprize_winners/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /app_meta/{docId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+  }
+}

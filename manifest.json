@@ -1,0 +1,25 @@
+{
+  "name": "RAT Koperasi Konsumen Usaha Bersama SAI",
+  "short_name": "RAT KOPKARSAI",
+  "description": "Portal Resmi Rapat Anggota Tahunan Koperasi Konsumen Usaha Bersama SAI",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0f3d28",
+  "theme_color": "#0f3d28",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "./logo.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
