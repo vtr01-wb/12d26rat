@@ -45,7 +45,8 @@ service cloud.firestore {
       allow update: if isAdmin() || (
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'status', 'noHp', 'isCdt', 'waktuDaftar', 'diwakiliOleh',
-          'mewakiliList', 'username', 'password', 'kode', 'isDefaultPass', 'updatedAt'
+          'mewakiliList', 'username', 'password', 'kode', 'isDefaultPass', 'updatedAt',
+          'pernyataanHadirAccepted', 'pernyataanKuasaAccepted', 'waktuPernyataan'
         ])
       );
     }
