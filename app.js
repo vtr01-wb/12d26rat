@@ -134,7 +134,8 @@ function readStorageCache(key) {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) && parsed.length > 0 ? parsed : null;
-  } catch {
+  } catch (err) {
+    console.warn("[WAKIL CACHE] Gagal membaca storage lokal:", err);
     return null;
   }
 }
@@ -196,7 +197,12 @@ async function saveMembersIndexChunks(indexList) {
 
 async function getMembersIndexCache() {
   const cached = readStorageCache(WAKIL_CACHE_KEY);
-  if (cached) return cached;
+  if (cached) {
+    console.info(`[WAKIL CACHE] Hit cache lokal (${cached.length} anggota).`);
+    return cached;
+  }
+
+  console.warn("[WAKIL CACHE] Cache lokal kosong/tidak terbaca, mencoba baca cache/membersIndex_*...");
 
   try {
     const metaSnap = await getDoc(doc(db, "cache", "membersIndex_meta"));
@@ -214,9 +220,15 @@ async function getMembersIndexCache() {
         });
         if (combined.length > 0) {
           writeStorageCache(WAKIL_CACHE_KEY, combined);
+          console.info(`[WAKIL CACHE] Berhasil memuat ${chunkCount} chunk (${combined.length} anggota).`);
           return combined;
         }
+        console.warn("[WAKIL CACHE] Chunk membersIndex_* kosong atau tidak ditemukan.");
+      } else {
+        console.warn("[WAKIL CACHE] chunkCount pada membersIndex_meta bernilai 0.");
       }
+    } else {
+      console.warn("[WAKIL CACHE] Dokumen cache/membersIndex_meta tidak ada.");
     }
 
     // Kompatibilitas mundur bila masih memakai dokumen tunggal lama
@@ -224,10 +236,13 @@ async function getMembersIndexCache() {
     if (legacySnap.exists() && Array.isArray(legacySnap.data().list) && legacySnap.data().list.length > 0) {
       const list = legacySnap.data().list;
       writeStorageCache(WAKIL_CACHE_KEY, list);
+      console.info(`[WAKIL CACHE] Berhasil memuat cache legacy (${list.length} anggota).`);
       return list;
     }
+
+    console.error("[WAKIL CACHE] Gagal membaca cache indeks wakil: tidak ada rekomendasi wakil yang ditampilkan.");
   } catch (err) {
-    console.error("Gagal membaca cache/membersIndex_*:", err);
+    console.error("[WAKIL CACHE] Error saat membaca cache indeks wakil (rekomendasi wakil dibatalkan):", err);
   }
 
   return [];
@@ -1037,7 +1052,9 @@ document.getElementById("btnPilihTidakHadir")?.addEventListener("click", () => {
   document.getElementById("hadirSelectionBox").classList.add("hidden");
   document.getElementById("proxySelectionBox").classList.remove("hidden");
   document.getElementById("inputCariWakil").focus();
-  getMembersIndexCache().catch(() => {});
+  getMembersIndexCache().catch((err) => {
+    console.error("[WAKIL CACHE] Gagal pre-load cache saat buka form wakil:", err);
+  });
 });
 
 document.getElementById("btnCariWakil")?.addEventListener("click", cariWakilAction);
@@ -1079,7 +1096,8 @@ async function cariWakilAction() {
   try {
     const list = await getMembersIndexCache();
     if (!list.length) {
-      resBox.innerHTML = `<p class="small text-danger">Indeks nama anggota belum tersedia. Masukkan NIK 6 digit atau minta Admin mengunggah ulang Master Anggota.</p>`;
+      console.warn(`[WAKIL CACHE] Pencarian "${raw}" dibatalkan: cache kosong/gagal dibaca.`);
+      resBox.innerHTML = `<p class="small text-danger">Gagal membaca cache indeks wakil. Rekomendasi wakil tidak ditampilkan; silakan masukkan NIK 6 digit.</p>`;
       return;
     }
 
@@ -1114,7 +1132,8 @@ async function cariWakilAction() {
       </div>
     `;
   } catch (err) {
-    resBox.innerHTML = `<p class="small text-danger">Gagal mencari data: ${escapeHtml(err.message)}</p>`;
+    console.error("[WAKIL CACHE] Error saat mencari wakil:", err);
+    resBox.innerHTML = `<p class="small text-danger">Gagal membaca cache indeks wakil. Rekomendasi wakil tidak ditampilkan; silakan masukkan NIK 6 digit.</p>`;
   } finally {
     if (btnCari) btnCari.disabled = false;
   }
