@@ -1554,12 +1554,24 @@ document.getElementById("searchWinnersDoorprize")?.addEventListener("change", ()
 window.markWinnerClaimed = async (id) => {
   const claimedTime = new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   await updateDoc(doc(db, "doorprize_winners", id), { claimed: true, claimedTime });
-  await loadPublicWinners();
+  // HEMAT READ: update langsung array winnersList di memori tanpa getDocs ulang
+  const w = winnersList.find((item) => item.id === id);
+  if (w) {
+    w.claimed = true;
+    w.claimedTime = claimedTime;
+  }
+  renderDoorprizeWinnersTable(false);
 };
 
 window.unclaimWinner = async (id) => {
   await updateDoc(doc(db, "doorprize_winners", id), { claimed: false, claimedTime: "" });
-  await loadPublicWinners();
+  // HEMAT READ: update langsung array winnersList di memori tanpa getDocs ulang
+  const w = winnersList.find((item) => item.id === id);
+  if (w) {
+    w.claimed = false;
+    w.claimedTime = "";
+  }
+  renderDoorprizeWinnersTable(false);
 };
 
 window.forfeitWinnerById = async (id) => {
@@ -1697,18 +1709,9 @@ function analyzeProxyChains(membersMap) {
   return { finalHolderOf, proxiesHeldBy };
 }
 
-window.loadPresensiData = async (forceRefresh = false) => {
-  const [cfgSnap, members] = await Promise.all([
-    getDoc(doc(db, "config", "rat")),
-    getMembersAdminCached(forceRefresh)
-  ]);
-  if (cfgSnap.exists() && cfgSnap.data().targetKuorum) {
-    targetKuorum = Number(cfgSnap.data().targetKuorum) || 50;
-  }
-
+function recalculatePresensiUI(syncStatsToFirestore = false) {
   const membersMap = {};
-  members.forEach((m) => { if (m?.nik) membersMap[m.nik] = m; });
-  allPresensiMembers = Object.values(membersMap);
+  allPresensiMembers.forEach((m) => { if (m?.nik) membersMap[m.nik] = m; });
   computedProxyAnalysis = analyzeProxyChains(membersMap);
 
   const total = allPresensiMembers.length;
@@ -1730,14 +1733,14 @@ window.loadPresensiData = async (forceRefresh = false) => {
   const totalSuara = hadirFisikCount + kuasaSahCount;
   const persen = total > 0 ? ((totalSuara / total) * 100).toFixed(1) : 0;
 
-  if (forceRefresh) {
-    await setDoc(doc(db, "stats", "summary"), {
+  if (syncStatsToFirestore) {
+    setDoc(doc(db, "stats", "summary"), {
       totalCount: total,
       terdaftarRegCount: totalTerdaftarReg,
       hadirFisikCount,
       kuasaSahCount,
       hadirCount: totalSuara
-    }, { merge: true });
+    }, { merge: true }).catch((err) => console.warn("Update stats/summary dilewati:", err));
   }
 
   document.getElementById("statTotal").textContent = total;
@@ -1759,6 +1762,19 @@ window.loadPresensiData = async (forceRefresh = false) => {
 
   renderProxySummary(membersMap);
   renderPresensiTable(false);
+}
+
+window.loadPresensiData = async (forceRefresh = false) => {
+  const [cfgSnap, members] = await Promise.all([
+    getDoc(doc(db, "config", "rat")),
+    getMembersAdminCached(forceRefresh)
+  ]);
+  if (cfgSnap.exists() && cfgSnap.data().targetKuorum) {
+    targetKuorum = Number(cfgSnap.data().targetKuorum) || 50;
+  }
+
+  allPresensiMembers = members;
+  recalculatePresensiUI(forceRefresh);
 };
 
 async function processCheckInHariH() {
@@ -1790,10 +1806,27 @@ async function processCheckInHariH() {
 
   const waktuHadir = new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   await updateDoc(doc(db, "members", nik), { checkedIn: true, hadir: true, waktuHadir });
-  invalidateAdminMembersCache();
+
+  // HEMAT READ: update objek di memori tanpa fetchAllMembersFresh()
+  const idxMem = allPresensiMembers.findIndex((x) => x.nik === nik);
+  if (idxMem >= 0) {
+    allPresensiMembers[idxMem] = { ...allPresensiMembers[idxMem], checkedIn: true, hadir: true, waktuHadir };
+  } else {
+    allPresensiMembers.push({ ...m, checkedIn: true, hadir: true, waktuHadir });
+  }
+  if (Array.isArray(adminMembersCache.data)) {
+    const idxCache = adminMembersCache.data.findIndex((x) => x.nik === nik);
+    if (idxCache >= 0) {
+      adminMembersCache.data[idxCache] = { ...adminMembersCache.data[idxCache], checkedIn: true, hadir: true, waktuHadir };
+    }
+  }
+  if (Array.isArray(bingkisanEligibleMembers) && !bingkisanEligibleMembers.some((x) => x.nik === nik)) {
+    bingkisanEligibleMembers.push({ ...m, checkedIn: true, hadir: true, waktuHadir });
+  }
   doorprizePoolCache = null;
+
   fb.innerHTML = `<div style="background:#dcfce7; border:2px solid #16a34a; padding:12px; border-radius:10px;">✅ PRESENSI SAH: <strong>${escapeHtml(m.nama)} (${escapeHtml(m.nik)})</strong> pukul ${waktuHadir}</div>`;
-  await loadPresensiData(true);
+  recalculatePresensiUI(true);
 }
 
 document.getElementById("btnProcessCheckIn")?.addEventListener("click", processCheckInHariH);
@@ -1871,15 +1904,19 @@ document.getElementById("searchPresensi")?.addEventListener("change", () => rend
 document.getElementById("filterStatus")?.addEventListener("change", () => renderPresensiTable(false));
 
 // ==================== 7. BINGKISAN (ADMIN ONLY) ====================
-window.loadBingkisanData = async () => {
-  const q = query(collection(db, "members"), where("checkedIn", "==", true));
-  const snap = await getDocs(q);
-  bingkisanEligibleMembers = snap.docs.map((d) => d.data());
+function refreshBingkisanCountersAndTable() {
   const taken = bingkisanEligibleMembers.filter((m) => m.bingkisanTaken).length;
   document.getElementById("statBingkisanEligible").textContent = bingkisanEligibleMembers.length;
   document.getElementById("statBingkisanTaken").textContent = taken;
   document.getElementById("statBingkisanRemaining").textContent = Math.max(0, bingkisanEligibleMembers.length - taken);
   renderBingkisanTable(false);
+}
+
+window.loadBingkisanData = async () => {
+  const q = query(collection(db, "members"), where("checkedIn", "==", true));
+  const snap = await getDocs(q);
+  bingkisanEligibleMembers = snap.docs.map((d) => d.data());
+  refreshBingkisanCountersAndTable();
 };
 
 function renderBingkisanTable(strictAlert = false) {
@@ -1908,6 +1945,20 @@ function renderBingkisanTable(strictAlert = false) {
   `).join("");
 }
 
+function updateBingkisanLocalState(nik, bingkisanTaken, waktuBingkisan) {
+  const idx = bingkisanEligibleMembers.findIndex((m) => m.nik === nik);
+  if (idx >= 0) {
+    bingkisanEligibleMembers[idx] = { ...bingkisanEligibleMembers[idx], bingkisanTaken, waktuBingkisan };
+  }
+  if (Array.isArray(adminMembersCache.data)) {
+    const cIdx = adminMembersCache.data.findIndex((m) => m.nik === nik);
+    if (cIdx >= 0) {
+      adminMembersCache.data[cIdx] = { ...adminMembersCache.data[cIdx], bingkisanTaken, waktuBingkisan };
+    }
+  }
+  refreshBingkisanCountersAndTable();
+}
+
 async function processScanBingkisan() {
   const inputEl = document.getElementById("inputScanBingkisanNik");
   const fb = document.getElementById("bingkisanFeedbackBox");
@@ -1932,9 +1983,12 @@ async function processScanBingkisan() {
   }
   const waktuBingkisan = new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   await updateDoc(doc(db, "members", nik), { bingkisanTaken: true, waktuBingkisan });
-  invalidateAdminMembersCache();
+  // HEMAT READ: update array bingkisanEligibleMembers di memori tanpa query ulang
+  if (!bingkisanEligibleMembers.some((x) => x.nik === nik)) {
+    bingkisanEligibleMembers.push({ ...m, bingkisanTaken: true, waktuBingkisan });
+  }
+  updateBingkisanLocalState(nik, true, waktuBingkisan);
   fb.innerHTML = `<div style="background:#dcfce7; border:2px solid #16a34a; padding:12px; border-radius:10px;">✅ Bingkisan dicatat untuk <strong>${escapeHtml(m.nama)} (${escapeHtml(m.nik)})</strong> pukul ${waktuBingkisan}.</div>`;
-  await loadBingkisanData();
 }
 
 document.getElementById("btnProcessBingkisan")?.addEventListener("click", processScanBingkisan);
@@ -1942,17 +1996,13 @@ document.getElementById("inputScanBingkisanNik")?.addEventListener("keypress", (
   if (e.key === "Enter") { e.preventDefault(); processScanBingkisan(); }
 });
 window.markBingkisanTakenManual = async (nik) => {
-  await updateDoc(doc(db, "members", nik), {
-    bingkisanTaken: true,
-    waktuBingkisan: new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" })
-  });
-  invalidateAdminMembersCache();
-  await loadBingkisanData();
+  const waktuBingkisan = new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  await updateDoc(doc(db, "members", nik), { bingkisanTaken: true, waktuBingkisan });
+  updateBingkisanLocalState(nik, true, waktuBingkisan);
 };
 window.unmarkBingkisanTaken = async (nik) => {
   await updateDoc(doc(db, "members", nik), { bingkisanTaken: false, waktuBingkisan: "" });
-  invalidateAdminMembersCache();
-  await loadBingkisanData();
+  updateBingkisanLocalState(nik, false, "");
 };
 document.getElementById("filterBingkisanStatus")?.addEventListener("change", () => renderBingkisanTable(false));
 document.getElementById("searchBingkisan")?.addEventListener("input", () => renderBingkisanTable(false));
