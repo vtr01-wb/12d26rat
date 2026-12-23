@@ -3,12 +3,12 @@ import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/
 import { getFirestore } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const firebaseConfig = {
-  apiKey: "AIzaSyCT54HlC8cah6_cdFygIBvg-LzovNwlhOk",
-  authDomain: "rat-kubsai.firebaseapp.com",
-  projectId: "rat-kubsai",
-  storageBucket: "rat-kubsai.firebasestorage.app",
-  messagingSenderId: "488786282113",
-  appId: "1:488786282113:web:3422076857fa38a32c6f80"
+  apiKey: "AIzaSyAsuVcDHcA0atfSRl0qZHQUQQIGcQ4568k",
+  authDomain: "d26-9dff9.firebaseapp.com",
+  projectId: "d26-9dff9",
+  storageBucket: "d26-9dff9.firebasestorage.app",
+  messagingSenderId: "58106592576",
+  appId: "1:58106592576:web:d9818f5571f65874028ea5"
 };
 
 // Konfigurasi Cloudinary untuk upload foto galeri langsung dari web Admin
