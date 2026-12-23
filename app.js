@@ -55,6 +55,10 @@ let admAkunCurrentPage = 1;
 const MEMBER_SESSION_KEY = "kkubsai_member_session";
 const WAKIL_CACHE_KEY = "rat_members_index_cache_v2";
 
+// Cooldown tombol Cek Pemenang Terbaru (30 detik) untuk hemat read
+const WINNERS_REFRESH_COOLDOWN_SEC = 30;
+let winnersCooldownTimer = null;
+
 // ==================== HELPER UMUM ====================
 function escapeHtml(str) {
   return String(str || "")
@@ -508,6 +512,10 @@ async function handleUnifiedAuthButtonClick() {
     clearMembersIndexCache();
     invalidateAdminMembersCache();
     doorprizePoolCache = null;
+    if (doorprizeListenerUnsub) {
+      doorprizeListenerUnsub();
+      doorprizeListenerUnsub = null;
+    }
     await signOut(auth);
     switchView("home", true);
     return;
@@ -526,6 +534,10 @@ document.getElementById("btnLogoutGlobal")?.addEventListener("click", async () =
     clearMembersIndexCache();
     invalidateAdminMembersCache();
     doorprizePoolCache = null;
+    if (doorprizeListenerUnsub) {
+      doorprizeListenerUnsub();
+      doorprizeListenerUnsub = null;
+    }
     await signOut(auth);
     switchView("home", true);
   }
@@ -720,7 +732,13 @@ window.switchView = (viewName, bypassLoginCheck = false, forceRefresh = false) =
     return;
   }
 
-  if (viewName !== "doorprize") doorprizePoolCache = null;
+  if (viewName !== "doorprize") {
+    doorprizePoolCache = null;
+    if (doorprizeListenerUnsub) {
+      doorprizeListenerUnsub();
+      doorprizeListenerUnsub = null;
+    }
+  }
 
   document.querySelectorAll(".nav-item[data-view]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.view === viewName);
@@ -1442,64 +1460,120 @@ window.deleteQaItem = async (id) => {
 // ==================== 5. DOORPRIZE ====================
 let localRollTimer = null;
 
-function initDoorprizeView() {
-  loadPublicWinners();
-  if (isAdminUser) loadDoorprizeAdmin();
+function applyLiveDoorprizeState(st) {
+  if (!st) return;
+  document.getElementById("liveBatchBadge").textContent = st.batch || "STANDBY";
+  document.getElementById("livePrizeName").textContent = st.hadiah || "Doorprize RAT Koperasi Konsumen Usaha Bersama SAI";
 
-  if (doorprizeListenerUnsub) return;
-  doorprizeListenerUnsub = onSnapshot(doc(db, "doorprize", "liveState"), (snap) => {
-    if (!snap.exists()) return;
-    const st = snap.data();
+  const imgEl = document.getElementById("livePrizeImg");
+  if (st.gambar) {
+    imgEl.src = st.gambar;
+    imgEl.classList.remove("hidden");
+  } else {
+    imgEl.classList.add("hidden");
+  }
 
-    document.getElementById("liveBatchBadge").textContent = st.batch || "STANDBY";
-    document.getElementById("livePrizeName").textContent = st.hadiah || "Doorprize RAT Koperasi Konsumen Usaha Bersama SAI";
+  if (localRollTimer) {
+    clearInterval(localRollTimer);
+    localRollTimer = null;
+  }
 
-    const imgEl = document.getElementById("livePrizeImg");
-    if (st.gambar) {
-      imgEl.src = st.gambar;
-      imgEl.classList.remove("hidden");
-    } else {
-      imgEl.classList.add("hidden");
-    }
+  const singleStage = document.getElementById("liveSingleStage");
+  const batchGrid = document.getElementById("liveBatchWinnersList");
 
-    if (localRollTimer) {
-      clearInterval(localRollTimer);
-      localRollTimer = null;
-    }
-
-    const singleStage = document.getElementById("liveSingleStage");
-    const batchGrid = document.getElementById("liveBatchWinnersList");
-
-    if (st.status === "rolling") {
-      singleStage.classList.remove("hidden");
-      batchGrid.classList.add("hidden");
-      localRollTimer = setInterval(() => {
-        document.getElementById("liveRollNik").textContent = Math.floor(100000 + Math.random() * 900000);
-        document.getElementById("liveRollNama").textContent = `MENGACAK ${st.totalBatchQty || ""} PEMENANG...`;
-        document.getElementById("liveRollDivisi").textContent = "Harap tunggu sebentar...";
-      }, 90);
-    } else if (st.status === "batch_winners" && Array.isArray(st.winners) && st.winners.length > 0) {
-      singleStage.classList.add("hidden");
-      batchGrid.classList.remove("hidden");
-      batchGrid.innerHTML = st.winners.map((w, i) => `
-        <div class="batch-winner-card">
-          <div class="flex-between">
-            <span class="badge badge-primary">#${i + 1} &bull; ${escapeHtml(w.nik)}</span>
-            <span class="small fw-bold" style="color:#92400e;">${escapeHtml(w.hadiah)}</span>
-          </div>
-          <div class="fw-bold mt-1" style="font-size:1rem;">${escapeHtml(w.nama)}</div>
-          <div class="small muted">${escapeHtml(w.divisi || "-")}</div>
+  if (st.status === "rolling") {
+    singleStage.classList.remove("hidden");
+    batchGrid.classList.add("hidden");
+    localRollTimer = setInterval(() => {
+      document.getElementById("liveRollNik").textContent = Math.floor(100000 + Math.random() * 900000);
+      document.getElementById("liveRollNama").textContent = `MENGACAK ${st.totalBatchQty || ""} PEMENANG...`;
+      document.getElementById("liveRollDivisi").textContent = "Harap tunggu sebentar...";
+    }, 90);
+  } else if (st.status === "batch_winners" && Array.isArray(st.winners) && st.winners.length > 0) {
+    singleStage.classList.add("hidden");
+    batchGrid.classList.remove("hidden");
+    batchGrid.innerHTML = st.winners.map((w, i) => `
+      <div class="batch-winner-card">
+        <div class="flex-between">
+          <span class="badge badge-primary">#${i + 1} &bull; ${escapeHtml(w.nik)}</span>
+          <span class="small fw-bold" style="color:#92400e;">${escapeHtml(w.hadiah)}</span>
         </div>
-      `).join("");
-    } else {
-      singleStage.classList.remove("hidden");
-      batchGrid.classList.add("hidden");
-      document.getElementById("liveRollNik").textContent = st.nik || "------";
-      document.getElementById("liveRollNama").textContent = st.nama || "SEDANG MENUNGGU UNDIAN";
-      document.getElementById("liveRollDivisi").textContent = st.divisi || "Harap tunggu panitia memulai sesi pengundian";
-    }
-  });
+        <div class="fw-bold mt-1" style="font-size:1rem;">${escapeHtml(w.nama)}</div>
+        <div class="small muted">${escapeHtml(w.divisi || "-")}</div>
+      </div>
+    `).join("");
+  } else {
+    singleStage.classList.remove("hidden");
+    batchGrid.classList.add("hidden");
+    document.getElementById("liveRollNik").textContent = st.nik || "------";
+    document.getElementById("liveRollNama").textContent = st.nama || "SEDANG MENUNGGU UNDIAN";
+    document.getElementById("liveRollDivisi").textContent = st.divisi || "Harap tunggu panitia memulai sesi pengundian";
+  }
 }
+
+async function initDoorprizeView() {
+  loadPublicWinners();
+
+  if (isAdminUser) {
+    loadDoorprizeAdmin();
+    // Hanya Admin / Layar Panggung yang memakai onSnapshot real-time
+    if (doorprizeListenerUnsub) return;
+    doorprizeListenerUnsub = onSnapshot(doc(db, "doorprize", "liveState"), (snap) => {
+      if (snap.exists()) applyLiveDoorprizeState(snap.data());
+    });
+  } else {
+    // Non-admin: pastikan tidak ada listener aktif, cukup 1x getDoc saat buka/refresh
+    if (doorprizeListenerUnsub) {
+      doorprizeListenerUnsub();
+      doorprizeListenerUnsub = null;
+    }
+    try {
+      const snap = await getDoc(doc(db, "doorprize", "liveState"));
+      if (snap.exists()) {
+        applyLiveDoorprizeState(snap.data());
+      } else {
+        document.getElementById("liveRollDivisi").textContent =
+          "Saksikan pengundian di layar panggung, lalu tekan Refresh untuk melihat hasil terbaru.";
+      }
+    } catch (err) {
+      console.warn("Gagal memuat status doorprize:", err);
+    }
+  }
+}
+
+function startWinnersRefreshCooldown(btn) {
+  if (!btn) return;
+  let remaining = WINNERS_REFRESH_COOLDOWN_SEC;
+  btn.disabled = true;
+  btn.textContent = `⏳ Tunggu ${remaining}d...`;
+
+  if (winnersCooldownTimer) clearInterval(winnersCooldownTimer);
+  winnersCooldownTimer = setInterval(() => {
+    remaining--;
+    if (remaining <= 0) {
+      clearInterval(winnersCooldownTimer);
+      winnersCooldownTimer = null;
+      btn.disabled = false;
+      btn.textContent = "🔄 Cek Pemenang Terbaru";
+    } else {
+      btn.textContent = `⏳ Tunggu ${remaining}d...`;
+    }
+  }, 1000);
+}
+
+document.getElementById("btnRefreshWinnersParticipant")?.addEventListener("click", async () => {
+  const btn = document.getElementById("btnRefreshWinnersParticipant");
+  if (btn?.disabled) return;
+
+  // Admin tetap bebas tanpa cooldown
+  if (isAdminUser) {
+    await initDoorprizeView();
+    return;
+  }
+
+  startWinnersRefreshCooldown(btn);
+  await initDoorprizeView();
+});
 
 window.loadPublicWinners = async () => {
   const snap = await getDocs(collection(db, "doorprize_winners"));
