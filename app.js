@@ -305,9 +305,16 @@ async function adjustStatsSummary(deltaObj) {
       await setDoc(doc(db, "stats", "summary"), deltaObj, { merge: true });
     } else {
       const safeNonAdminDelta = {};
-      if (deltaObj.terdaftarRegCount !== undefined) {
-        safeNonAdminDelta.terdaftarRegCount = deltaObj.terdaftarRegCount;
-      }
+      const allowedKeys = [
+        "terdaftarRegCount",
+        "qaCount",
+        "hadirFisikCount",
+        "kuasaSahCount",
+        "hadirCount"
+      ];
+      allowedKeys.forEach((k) => {
+        if (deltaObj[k] !== undefined) safeNonAdminDelta[k] = deltaObj[k];
+      });
       if (Object.keys(safeNonAdminDelta).length > 0) {
         await updateDoc(doc(db, "stats", "summary"), safeNonAdminDelta);
       }
@@ -1628,7 +1635,6 @@ document.getElementById("searchWinnersDoorprize")?.addEventListener("change", ()
 window.markWinnerClaimed = async (id) => {
   const claimedTime = new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   await updateDoc(doc(db, "doorprize_winners", id), { claimed: true, claimedTime });
-  // HEMAT READ: update langsung array winnersList di memori tanpa getDocs ulang
   const w = winnersList.find((item) => item.id === id);
   if (w) {
     w.claimed = true;
@@ -1639,7 +1645,6 @@ window.markWinnerClaimed = async (id) => {
 
 window.unclaimWinner = async (id) => {
   await updateDoc(doc(db, "doorprize_winners", id), { claimed: false, claimedTime: "" });
-  // HEMAT READ: update langsung array winnersList di memori tanpa getDocs ulang
   const w = winnersList.find((item) => item.id === id);
   if (w) {
     w.claimed = false;
@@ -1803,6 +1808,7 @@ function recalculatePresensiUI(syncStatsToFirestore = false) {
       }
     }
   });
+  computedProxyAnalysis.sahCount = kuasaSahCount;
 
   const totalSuara = hadirFisikCount + kuasaSahCount;
   const persen = total > 0 ? ((totalSuara / total) * 100).toFixed(1) : 0;
@@ -1882,25 +1888,53 @@ async function processCheckInHariH() {
   await updateDoc(doc(db, "members", nik), { checkedIn: true, hadir: true, waktuHadir });
 
   // HEMAT READ: update objek di memori tanpa fetchAllMembersFresh()
+  const updatedMember = { ...(allPresensiMembers.find((x) => x.nik === nik) || m), checkedIn: true, hadir: true, waktuHadir };
   const idxMem = allPresensiMembers.findIndex((x) => x.nik === nik);
   if (idxMem >= 0) {
-    allPresensiMembers[idxMem] = { ...allPresensiMembers[idxMem], checkedIn: true, hadir: true, waktuHadir };
+    allPresensiMembers[idxMem] = updatedMember;
   } else {
-    allPresensiMembers.push({ ...m, checkedIn: true, hadir: true, waktuHadir });
+    allPresensiMembers.push(updatedMember);
   }
   if (Array.isArray(adminMembersCache.data)) {
     const idxCache = adminMembersCache.data.findIndex((x) => x.nik === nik);
     if (idxCache >= 0) {
-      adminMembersCache.data[idxCache] = { ...adminMembersCache.data[idxCache], checkedIn: true, hadir: true, waktuHadir };
+      adminMembersCache.data[idxCache] = updatedMember;
     }
   }
   if (Array.isArray(bingkisanEligibleMembers) && !bingkisanEligibleMembers.some((x) => x.nik === nik)) {
-    bingkisanEligibleMembers.push({ ...m, checkedIn: true, hadir: true, waktuHadir });
+    bingkisanEligibleMembers.push(updatedMember);
   }
   doorprizePoolCache = null;
 
+  // Hitung delta suara kuasa yang baru sah akibat check-in pemegang kuasa ini (0 read)
+  const membersMapAfter = {};
+  allPresensiMembers.forEach((item) => { if (item?.nik) membersMapAfter[item.nik] = item; });
+  const prevKuasaSah = Number(computedProxyAnalysis?.sahCount || 0);
+  const nextAnalysis = analyzeProxyChains(membersMapAfter);
+  let nextKuasaSah = 0;
+  allPresensiMembers.forEach((item) => {
+    if (item.status === "mewakilkan") {
+      const info = nextAnalysis.finalHolderOf[item.nik];
+      if (info && info.holderMember?.status === "hadir" && (info.holderMember.checkedIn || info.holderMember.hadir)) {
+        nextKuasaSah++;
+      }
+    }
+  });
+  nextAnalysis.sahCount = nextKuasaSah;
+  const deltaKuasaSah = nextKuasaSah - prevKuasaSah;
+
+  // HEMAT WRITE: increment ringan saja (bukan setDoc seluruh ringkasan setiap scan)
+  const statsDelta = {
+    hadirFisikCount: increment(1),
+    hadirCount: increment(1 + deltaKuasaSah)
+  };
+  if (deltaKuasaSah !== 0) {
+    statsDelta.kuasaSahCount = increment(deltaKuasaSah);
+  }
+  await adjustStatsSummary(statsDelta);
+
   fb.innerHTML = `<div style="background:#dcfce7; border:2px solid #16a34a; padding:12px; border-radius:10px;">✅ PRESENSI SAH: <strong>${escapeHtml(m.nama)} (${escapeHtml(m.nik)})</strong> pukul ${waktuHadir}</div>`;
-  recalculatePresensiUI(true);
+  recalculatePresensiUI(false);
 }
 
 document.getElementById("btnProcessCheckIn")?.addEventListener("click", processCheckInHariH);
@@ -2057,7 +2091,6 @@ async function processScanBingkisan() {
   }
   const waktuBingkisan = new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   await updateDoc(doc(db, "members", nik), { bingkisanTaken: true, waktuBingkisan });
-  // HEMAT READ: update array bingkisanEligibleMembers di memori tanpa query ulang
   if (!bingkisanEligibleMembers.some((x) => x.nik === nik)) {
     bingkisanEligibleMembers.push({ ...m, bingkisanTaken: true, waktuBingkisan });
   }
