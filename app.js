@@ -43,6 +43,7 @@ let isDrawing = false;
 
 // ==================== CACHE HEMAT READS ====================
 const ADMIN_MEMBERS_TTL_MS = 3 * 60 * 1000; // 3 menit
+const MEMBERS_INDEX_CHUNK_SIZE = 400; // aman di bawah batas 1 MiB per dokumen
 let adminMembersCache = { data: null, fetchedAt: 0 };
 let galleryLoadedInSession = false;
 
@@ -52,7 +53,7 @@ let admRegCurrentPage = 1;
 let admAkunCurrentPage = 1;
 
 const MEMBER_SESSION_KEY = "kkubsai_member_session";
-const WAKIL_CACHE_KEY = "rat_members_index_cache";
+const WAKIL_CACHE_KEY = "rat_members_index_cache_v2";
 
 // ==================== HELPER UMUM ====================
 function escapeHtml(str) {
@@ -79,6 +80,34 @@ function invalidateAdminMembersCache() {
   adminMembersCache = { data: null, fetchedAt: 0 };
 }
 
+function normalizeNik(raw) {
+  const cleaned = String(raw || "").trim().toUpperCase().replace(/[.#$\/\[\]]/g, "");
+  return cleaned ? cleaned.padStart(6, "0") : "";
+}
+
+function isStrictNik6(raw) {
+  return /^\d{6}$/.test(String(raw || "").trim());
+}
+
+/**
+ * Validasi search selain Cari Wakil:
+ * - Kosong -> valid (tampilkan semua)
+ * - 6 digit angka -> valid (kembalikan NIK)
+ * - Selain itu -> tidak valid (blokir filter)
+ */
+function parseStrictNikSearch(inputId, alertOnce = false) {
+  const el = document.getElementById(inputId);
+  const raw = (el?.value || "").trim();
+  if (!raw) return { ok: true, nik: "" };
+  if (!isStrictNik6(raw)) {
+    if (alertOnce) {
+      alert("Pencarian selain Cari Wakil wajib memasukkan NIK 6 digit angka (contoh: 100201).");
+    }
+    return { ok: false, nik: "" };
+  }
+  return { ok: true, nik: raw };
+}
+
 function updatePaginationUI({ total, page, infoId, numId, prevId, nextId }) {
   const totalPages = Math.max(1, Math.ceil(total / ITEMS_PER_PAGE));
   const safePage = Math.min(Math.max(1, page), totalPages);
@@ -98,34 +127,110 @@ function updatePaginationUI({ total, page, infoId, numId, prevId, nextId }) {
   return safePage;
 }
 
-// ==================== CACHE INDEKS RINGKAS (TANPA FALLBACK FULL SCAN) ====================
-async function getMembersIndexCache() {
-  const cached = sessionStorage.getItem(WAKIL_CACHE_KEY);
-  if (cached) {
-    try {
-      const parsed = JSON.parse(cached);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-    } catch {
-      sessionStorage.removeItem(WAKIL_CACHE_KEY);
-    }
-  }
-
+// ==================== CACHE INDEKS WAKIL TERPECAH (CHUNKED) ====================
+function readStorageCache(key) {
   try {
-    const snap = await getDoc(doc(db, "cache", "membersIndex"));
-    if (snap.exists() && Array.isArray(snap.data().list) && snap.data().list.length > 0) {
-      const list = snap.data().list;
-      sessionStorage.setItem(WAKIL_CACHE_KEY, JSON.stringify(list));
-      return list;
-    }
-  } catch (err) {
-    console.warn("cache/membersIndex belum siap:", err);
+    const raw = localStorage.getItem(key) || sessionStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : null;
+  } catch {
+    return null;
   }
+}
 
-  return [];
+function writeStorageCache(key, list) {
+  const payload = JSON.stringify(list);
+  try {
+    localStorage.setItem(key, payload);
+  } catch {
+    try {
+      sessionStorage.setItem(key, payload);
+    } catch (err) {
+      console.warn("Cache lokal penuh, dilewati:", err);
+    }
+  }
 }
 
 function clearMembersIndexCache() {
-  sessionStorage.removeItem(WAKIL_CACHE_KEY);
+  try { localStorage.removeItem(WAKIL_CACHE_KEY); } catch {}
+  try { sessionStorage.removeItem(WAKIL_CACHE_KEY); } catch {}
+}
+
+async function saveMembersIndexChunks(indexList) {
+  const chunks = [];
+  for (let i = 0; i < indexList.length; i += MEMBERS_INDEX_CHUNK_SIZE) {
+    chunks.push(indexList.slice(i, i + MEMBERS_INDEX_CHUNK_SIZE));
+  }
+
+  const ops = [];
+  chunks.forEach((list, idx) => {
+    ops.push({
+      type: "set",
+      ref: doc(db, "cache", `membersIndex_${idx}`),
+      data: { chunkIndex: idx, list, updatedAt: Date.now() }
+    });
+  });
+
+  // Hapus sisa chunk lama jika jumlah anggota berkurang
+  const metaSnap = await getDoc(doc(db, "cache", "membersIndex_meta"));
+  const oldChunks = metaSnap.exists() ? Number(metaSnap.data().chunkCount) || 0 : 0;
+  for (let i = chunks.length; i < oldChunks; i++) {
+    ops.push({ type: "delete", ref: doc(db, "cache", `membersIndex_${i}`) });
+  }
+
+  ops.push({
+    type: "set",
+    ref: doc(db, "cache", "membersIndex_meta"),
+    data: {
+      chunkCount: chunks.length,
+      totalMembers: indexList.length,
+      updatedAt: Date.now()
+    }
+  });
+
+  await commitInChunks(ops);
+  writeStorageCache(WAKIL_CACHE_KEY, indexList);
+  return chunks.length;
+}
+
+async function getMembersIndexCache() {
+  const cached = readStorageCache(WAKIL_CACHE_KEY);
+  if (cached) return cached;
+
+  try {
+    const metaSnap = await getDoc(doc(db, "cache", "membersIndex_meta"));
+    if (metaSnap.exists()) {
+      const chunkCount = Number(metaSnap.data().chunkCount) || 0;
+      if (chunkCount > 0) {
+        const chunkSnaps = await Promise.all(
+          Array.from({ length: chunkCount }, (_, i) => getDoc(doc(db, "cache", `membersIndex_${i}`)))
+        );
+        const combined = [];
+        chunkSnaps.forEach((snap) => {
+          if (snap.exists() && Array.isArray(snap.data().list)) {
+            combined.push(...snap.data().list);
+          }
+        });
+        if (combined.length > 0) {
+          writeStorageCache(WAKIL_CACHE_KEY, combined);
+          return combined;
+        }
+      }
+    }
+
+    // Kompatibilitas mundur bila masih memakai dokumen tunggal lama
+    const legacySnap = await getDoc(doc(db, "cache", "membersIndex"));
+    if (legacySnap.exists() && Array.isArray(legacySnap.data().list) && legacySnap.data().list.length > 0) {
+      const list = legacySnap.data().list;
+      writeStorageCache(WAKIL_CACHE_KEY, list);
+      return list;
+    }
+  } catch (err) {
+    console.error("Gagal membaca cache/membersIndex_*:", err);
+  }
+
+  return [];
 }
 
 function clearMemberSession() {
@@ -142,11 +247,6 @@ function maskText(str, visiblePrefix = 2) {
     if (word.length <= visiblePrefix) return word[0] + "*".repeat(Math.max(2, word.length - 1));
     return word.slice(0, visiblePrefix) + "*".repeat(word.length - visiblePrefix);
   }).join(" ");
-}
-
-function normalizeNik(raw) {
-  const cleaned = String(raw || "").trim().toUpperCase().replace(/[.#$\/\[\]]/g, "");
-  return cleaned ? cleaned.padStart(6, "0") : "";
 }
 
 async function commitInChunks(operations) {
@@ -605,7 +705,6 @@ window.switchView = (viewName, bypassLoginCheck = false, forceRefresh = false) =
     return;
   }
 
-  if (viewName !== "registrasi") clearMembersIndexCache();
   if (viewName !== "doorprize") doorprizePoolCache = null;
 
   document.querySelectorAll(".nav-item[data-view]").forEach((btn) => {
@@ -956,7 +1055,7 @@ async function cariWakilAction() {
     return;
   }
 
-  if (/^\d{6}$/.test(raw)) {
+  if (isStrictNik6(raw)) {
     resBox.innerHTML = `<p class="small muted">Mencari NIK ${escapeHtml(raw)}...</p>`;
     const snap = await getDoc(doc(db, "members", raw));
     if (!snap.exists()) {
@@ -973,11 +1072,14 @@ async function cariWakilAction() {
     return;
   }
 
+  const btnCari = document.getElementById("btnCariWakil");
+  if (btnCari) btnCari.disabled = true;
   resBox.innerHTML = `<p class="small muted">Mencari "${escapeHtml(raw)}"...</p>`;
+
   try {
     const list = await getMembersIndexCache();
     if (!list.length) {
-      resBox.innerHTML = `<p class="small text-danger">Indeks nama anggota belum tersedia. Gunakan NIK 6 digit atau minta Admin mengunggah ulang Master Anggota.</p>`;
+      resBox.innerHTML = `<p class="small text-danger">Indeks nama anggota belum tersedia. Masukkan NIK 6 digit atau minta Admin mengunggah ulang Master Anggota.</p>`;
       return;
     }
 
@@ -1013,6 +1115,8 @@ async function cariWakilAction() {
     `;
   } catch (err) {
     resBox.innerHTML = `<p class="small text-danger">Gagal mencari data: ${escapeHtml(err.message)}</p>`;
+  } finally {
+    if (btnCari) btnCari.disabled = false;
   }
 }
 
@@ -1114,7 +1218,6 @@ document.getElementById("btnConfirmTidakHadir")?.addEventListener("click", async
     if (!wasRegistered) {
       await adjustStatsSummary({ terdaftarRegCount: increment(1) });
     }
-    clearMembersIndexCache();
     invalidateAdminMembersCache();
 
     await loadLoggedMemberRegistration(mNik);
@@ -1385,25 +1488,22 @@ window.loadPublicWinners = async () => {
   renderDoorprizeWinnersTable();
 };
 
-function renderDoorprizeWinnersTable() {
+function renderDoorprizeWinnersTable(strictAlert = false) {
   const tbody = document.getElementById("publicWinnersBody");
   if (!tbody) return;
-  const q = (document.getElementById("searchWinnersDoorprize")?.value || "").trim().toLowerCase();
+  const search = parseStrictNikSearch("searchWinnersDoorprize", strictAlert);
 
-  const filtered = winnersList.filter((w) =>
-    !q ||
-    String(w.nik || "").toLowerCase().includes(q) ||
-    String(w.nama || "").toLowerCase().includes(q) ||
-    String(w.batch || "").toLowerCase().includes(q) ||
-    String(w.hadiah || "").toLowerCase().includes(q)
-  );
+  const filtered = winnersList.filter((w) => {
+    if (!search.ok) return false;
+    return !search.nik || String(w.nik || "").trim() === search.nik;
+  });
 
   const claimedCount = winnersList.filter((w) => w.claimed).length;
   const badge = document.getElementById("claimedProgressBadge");
   if (badge) badge.textContent = `${claimedCount} / ${winnersList.length} Sudah Diambil`;
 
   if (!filtered.length) {
-    tbody.innerHTML = `<tr><td colspan="${isAdminUser ? 8 : 7}" class="text-center muted">Belum ada pemenang doorprize.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="${isAdminUser ? 8 : 7}" class="text-center muted">${search.ok ? "Belum ada pemenang doorprize." : "Masukkan NIK 6 digit untuk mencari pemenang."}</td></tr>`;
     return;
   }
 
@@ -1429,7 +1529,8 @@ function renderDoorprizeWinnersTable() {
   `).join("");
 }
 
-document.getElementById("searchWinnersDoorprize")?.addEventListener("input", renderDoorprizeWinnersTable);
+document.getElementById("searchWinnersDoorprize")?.addEventListener("input", () => renderDoorprizeWinnersTable(false));
+document.getElementById("searchWinnersDoorprize")?.addEventListener("change", () => renderDoorprizeWinnersTable(true));
 
 window.markWinnerClaimed = async (id) => {
   const claimedTime = new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -1475,12 +1576,16 @@ window.forfeitWinnerById = async (id) => {
 async function processClaimScan() {
   const input = document.getElementById("inputScanClaimNik");
   const alertEl = document.getElementById("scanClaimAlert");
-  const nik = normalizeNik(input.value);
-  if (!nik) return;
+  const raw = (input.value || "").trim();
+  if (!isStrictNik6(raw)) {
+    alertEl.innerHTML = `<div class="alert-danger-note">❌ Masukkan NIK 6 digit angka.</div>`;
+    return;
+  }
+  const nik = raw;
   input.value = "";
   input.focus();
 
-  const found = winnersList.find((w) => normalizeNik(w.nik) === nik);
+  const found = winnersList.find((w) => String(w.nik || "").trim() === nik);
   if (!found) {
     alertEl.innerHTML = `<div class="alert-danger-note">❌ NIK ${escapeHtml(nik)} tidak terdaftar sebagai pemenang doorprize.</div>`;
     return;
@@ -1634,14 +1739,18 @@ window.loadPresensiData = async (forceRefresh = false) => {
   statusText.className = Number(persen) >= targetKuorum ? "text-center mt-1 text-success" : "text-center mt-1 text-danger";
 
   renderProxySummary(membersMap);
-  renderPresensiTable(membersMap);
+  renderPresensiTable(false);
 };
 
 async function processCheckInHariH() {
   const inputEl = document.getElementById("inputCheckInNik");
   const fb = document.getElementById("checkInFeedbackBox");
-  const nik = normalizeNik(inputEl.value);
-  if (!nik) return;
+  const raw = (inputEl.value || "").trim();
+  if (!isStrictNik6(raw)) {
+    fb.innerHTML = `<div class="alert-danger-note">❌ Masukkan NIK 6 digit angka.</div>`;
+    return;
+  }
+  const nik = raw;
   inputEl.value = "";
   inputEl.focus();
 
@@ -1707,18 +1816,19 @@ function renderProxySummary(membersMap) {
   }).join("");
 }
 
-function renderPresensiTable() {
-  const q = (document.getElementById("searchPresensi")?.value || "").trim().toLowerCase();
+function renderPresensiTable(strictAlert = false) {
+  const search = parseStrictNikSearch("searchPresensi", strictAlert);
   const filter = document.getElementById("filterStatus")?.value || "all";
   const tbody = document.getElementById("presensiTableBody");
   const filtered = allPresensiMembers.filter((m) => {
+    if (!search.ok) return false;
     const isCheckedIn = m.status === "hadir" && (m.checkedIn || m.hadir);
     const key = isCheckedIn ? "checked_in" : (m.status === "hadir" ? "daftar_hadir_belum_checkin" : (m.status === "mewakilkan" ? "mewakilkan" : "belum_daftar"));
-    return (filter === "all" || key === filter) && (!q || m.nik.toLowerCase().includes(q) || m.nama.toLowerCase().includes(q) || (m.divisi || "").toLowerCase().includes(q));
+    return (filter === "all" || key === filter) && (!search.nik || String(m.nik || "").trim() === search.nik);
   });
 
   if (!filtered.length) {
-    tbody.innerHTML = `<tr><td colspan="7" class="text-center muted">Tidak ada data.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" class="text-center muted">${search.ok ? "Tidak ada data." : "Masukkan NIK 6 digit untuk mencari."}</td></tr>`;
     return;
   }
   tbody.innerHTML = filtered.slice(0, 150).map((m) => {
@@ -1737,8 +1847,9 @@ function renderPresensiTable() {
   }).join("");
 }
 
-document.getElementById("searchPresensi")?.addEventListener("input", renderPresensiTable);
-document.getElementById("filterStatus")?.addEventListener("change", renderPresensiTable);
+document.getElementById("searchPresensi")?.addEventListener("input", () => renderPresensiTable(false));
+document.getElementById("searchPresensi")?.addEventListener("change", () => renderPresensiTable(true));
+document.getElementById("filterStatus")?.addEventListener("change", () => renderPresensiTable(false));
 
 // ==================== 7. BINGKISAN (ADMIN ONLY) ====================
 window.loadBingkisanData = async () => {
@@ -1749,19 +1860,20 @@ window.loadBingkisanData = async () => {
   document.getElementById("statBingkisanEligible").textContent = bingkisanEligibleMembers.length;
   document.getElementById("statBingkisanTaken").textContent = taken;
   document.getElementById("statBingkisanRemaining").textContent = Math.max(0, bingkisanEligibleMembers.length - taken);
-  renderBingkisanTable();
+  renderBingkisanTable(false);
 };
 
-function renderBingkisanTable() {
+function renderBingkisanTable(strictAlert = false) {
   const tbody = document.getElementById("bingkisanTableBody");
   const filter = document.getElementById("filterBingkisanStatus")?.value || "all";
-  const q = (document.getElementById("searchBingkisan")?.value || "").trim().toLowerCase();
+  const search = parseStrictNikSearch("searchBingkisan", strictAlert);
   const filtered = bingkisanEligibleMembers.filter((m) => {
+    if (!search.ok) return false;
     const taken = m.bingkisanTaken === true;
-    return (filter === "all" || (filter === "sudah" ? taken : !taken)) && (!q || m.nik.toLowerCase().includes(q) || m.nama.toLowerCase().includes(q));
+    return (filter === "all" || (filter === "sudah" ? taken : !taken)) && (!search.nik || String(m.nik || "").trim() === search.nik);
   });
   if (!filtered.length) {
-    tbody.innerHTML = `<tr><td colspan="7" class="text-center muted">Tidak ada data.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" class="text-center muted">${search.ok ? "Tidak ada data." : "Masukkan NIK 6 digit untuk mencari."}</td></tr>`;
     return;
   }
   tbody.innerHTML = filtered.map((m, i) => `
@@ -1780,8 +1892,12 @@ function renderBingkisanTable() {
 async function processScanBingkisan() {
   const inputEl = document.getElementById("inputScanBingkisanNik");
   const fb = document.getElementById("bingkisanFeedbackBox");
-  const nik = normalizeNik(inputEl.value);
-  if (!nik) return;
+  const raw = (inputEl.value || "").trim();
+  if (!isStrictNik6(raw)) {
+    fb.innerHTML = `<div class="alert-danger-note">❌ Masukkan NIK 6 digit angka.</div>`;
+    return;
+  }
+  const nik = raw;
   inputEl.value = "";
   inputEl.focus();
 
@@ -1819,8 +1935,9 @@ window.unmarkBingkisanTaken = async (nik) => {
   invalidateAdminMembersCache();
   await loadBingkisanData();
 };
-document.getElementById("filterBingkisanStatus")?.addEventListener("change", renderBingkisanTable);
-document.getElementById("searchBingkisan")?.addEventListener("input", renderBingkisanTable);
+document.getElementById("filterBingkisanStatus")?.addEventListener("change", () => renderBingkisanTable(false));
+document.getElementById("searchBingkisan")?.addEventListener("input", () => renderBingkisanTable(false));
+document.getElementById("searchBingkisan")?.addEventListener("change", () => renderBingkisanTable(true));
 
 // ==================== 8. MANAGEMENT ADMIN ====================
 function loadAllAdminData(forceRefresh = false) {
@@ -1919,21 +2036,17 @@ async function loadMasterStats() {
 window.loadMembersAccountTable = async (forceRefresh = false) => {
   allAdminAccountsList = await getMembersAdminCached(forceRefresh);
   admAkunCurrentPage = 1;
-  renderAdminAkunTable();
+  renderAdminAkunTable(false);
 };
 
-function renderAdminAkunTable() {
+function renderAdminAkunTable(strictAlert = false) {
   const tbody = document.getElementById("adminAkunTableBody");
   if (!tbody) return;
-  const q = (document.getElementById("searchAkunAnggota")?.value || "").trim().toLowerCase();
-  const filtered = allAdminAccountsList.filter((m) =>
-    !q ||
-    String(m.nik || "").toLowerCase().includes(q) ||
-    String(m.nama || "").toLowerCase().includes(q) ||
-    String(m.divisi || "").toLowerCase().includes(q) ||
-    String(m.noHp || "").toLowerCase().includes(q) ||
-    String(m.username || "").toLowerCase().includes(q)
-  );
+  const search = parseStrictNikSearch("searchAkunAnggota", strictAlert);
+  const filtered = allAdminAccountsList.filter((m) => {
+    if (!search.ok) return false;
+    return !search.nik || String(m.nik || "").trim() === search.nik;
+  });
 
   admAkunCurrentPage = updatePaginationUI({
     total: filtered.length,
@@ -1945,7 +2058,7 @@ function renderAdminAkunTable() {
   });
 
   if (!filtered.length) {
-    tbody.innerHTML = `<tr><td colspan="9" class="text-center muted">Tidak ada data.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="9" class="text-center muted">${search.ok ? "Tidak ada data." : "Masukkan NIK 6 digit untuk mencari."}</td></tr>`;
     return;
   }
 
@@ -1974,17 +2087,21 @@ function renderAdminAkunTable() {
 
 document.getElementById("searchAkunAnggota")?.addEventListener("input", () => {
   admAkunCurrentPage = 1;
-  renderAdminAkunTable();
+  renderAdminAkunTable(false);
+});
+document.getElementById("searchAkunAnggota")?.addEventListener("change", () => {
+  admAkunCurrentPage = 1;
+  renderAdminAkunTable(true);
 });
 document.getElementById("btnAdmAkunPrev")?.addEventListener("click", () => {
   if (admAkunCurrentPage > 1) {
     admAkunCurrentPage--;
-    renderAdminAkunTable();
+    renderAdminAkunTable(false);
   }
 });
 document.getElementById("btnAdmAkunNext")?.addEventListener("click", () => {
   admAkunCurrentPage++;
-  renderAdminAkunTable();
+  renderAdminAkunTable(false);
 });
 
 window.resetSingleMemberAccount = async (nik) => {
@@ -2000,24 +2117,22 @@ window.loadRegisteredParticipantsAdmin = async (forceRefresh = false) => {
   const members = await getMembersAdminCached(forceRefresh);
   adminRegisteredList = members.filter((m) => m.status === "hadir" || m.status === "mewakilkan");
   admRegCurrentPage = 1;
-  renderAdminRegisteredTable();
+  renderAdminRegisteredTable(false);
 };
 
-function renderAdminRegisteredTable() {
+function renderAdminRegisteredTable(strictAlert = false) {
   const tbody = document.getElementById("adminRegisteredTableBody");
   const badge = document.getElementById("admRegCountBadge");
   if (!tbody) return;
 
   const filter = document.getElementById("filterAdmRegistered")?.value || "all";
-  const q = (document.getElementById("searchAdmRegistered")?.value || "").trim().toLowerCase();
+  const search = parseStrictNikSearch("searchAdmRegistered", strictAlert);
 
   const filtered = adminRegisteredList.filter((m) => {
+    if (!search.ok) return false;
     const matchStatus = filter === "all" || m.status === filter;
-    const matchQuery = !q ||
-      String(m.nik || "").toLowerCase().includes(q) ||
-      String(m.nama || "").toLowerCase().includes(q) ||
-      String(m.divisi || "").toLowerCase().includes(q);
-    return matchStatus && matchQuery;
+    const matchNik = !search.nik || String(m.nik || "").trim() === search.nik;
+    return matchStatus && matchNik;
   });
 
   if (badge) {
@@ -2036,7 +2151,7 @@ function renderAdminRegisteredTable() {
   });
 
   if (!filtered.length) {
-    tbody.innerHTML = `<tr><td colspan="9" class="text-center muted">Belum ada peserta yang mendaftar RAT.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="9" class="text-center muted">${search.ok ? "Belum ada peserta yang mendaftar RAT." : "Masukkan NIK 6 digit untuk mencari."}</td></tr>`;
     return;
   }
 
@@ -2134,21 +2249,25 @@ window.deleteSingleRegistration = async (nik) => {
 
 document.getElementById("filterAdmRegistered")?.addEventListener("change", () => {
   admRegCurrentPage = 1;
-  renderAdminRegisteredTable();
+  renderAdminRegisteredTable(false);
 });
 document.getElementById("searchAdmRegistered")?.addEventListener("input", () => {
   admRegCurrentPage = 1;
-  renderAdminRegisteredTable();
+  renderAdminRegisteredTable(false);
+});
+document.getElementById("searchAdmRegistered")?.addEventListener("change", () => {
+  admRegCurrentPage = 1;
+  renderAdminRegisteredTable(true);
 });
 document.getElementById("btnAdmRegPrev")?.addEventListener("click", () => {
   if (admRegCurrentPage > 1) {
     admRegCurrentPage--;
-    renderAdminRegisteredTable();
+    renderAdminRegisteredTable(false);
   }
 });
 document.getElementById("btnAdmRegNext")?.addEventListener("click", () => {
   admRegCurrentPage++;
-  renderAdminRegisteredTable();
+  renderAdminRegisteredTable(false);
 });
 
 // ==================== PUSAT DOWNLOAD LAPORAN EXCEL (5 LAPORAN) ====================
@@ -2156,12 +2275,7 @@ document.getElementById("btnExpMasterAnggota")?.addEventListener("click", async 
   const members = await getMembersAdminCached();
   if (!members.length) return alert("Data master anggota kosong.");
   const rows = members.map((m, i) => ({
-    No: i + 1,
-    NIK: m.nik,
-    Nama: m.nama || "",
-    Divisi: m.divisi || "",
-    No_HP: m.noHp || "",
-    Username: m.username || m.nik
+    No: i + 1, NIK: m.nik, Nama: m.nama || "", Divisi: m.divisi || "", No_HP: m.noHp || "", Username: m.username || m.nik
   }));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), "MasterAnggota");
@@ -2173,24 +2287,13 @@ document.getElementById("btnExpStatusRegistrasi")?.addEventListener("click", asy
   if (!members.length) return alert("Data anggota kosong.");
 
   const sudah = members.filter((m) => m.status === "hadir" || m.status === "mewakilkan").map((m, i) => ({
-    No: i + 1,
-    NIK: m.nik,
-    Nama: m.nama || "",
-    Divisi: m.divisi || "",
-    No_HP: m.noHp || "",
-    Status: m.status === "hadir" ? "HADIR SENDIRI" : "DIWAKILKAN",
-    CDT: m.isCdt || "-",
-    Diwakili_Oleh: m.diwakiliOleh?.nama ? `${m.diwakiliOleh.nama} (${m.diwakiliOleh.nik})` : "-",
-    Waktu_Daftar: m.waktuDaftar || "-"
+    No: i + 1, NIK: m.nik, Nama: m.nama || "", Divisi: m.divisi || "", No_HP: m.noHp || "",
+    Status: m.status === "hadir" ? "HADIR SENDIRI" : "DIWAKILKAN", CDT: m.isCdt || "-",
+    Diwakili_Oleh: m.diwakiliOleh?.nama ? `${m.diwakiliOleh.nama} (${m.diwakiliOleh.nik})` : "-", Waktu_Daftar: m.waktuDaftar || "-"
   }));
 
   const belum = members.filter((m) => m.status !== "hadir" && m.status !== "mewakilkan").map((m, i) => ({
-    No: i + 1,
-    NIK: m.nik,
-    Nama: m.nama || "",
-    Divisi: m.divisi || "",
-    No_HP: m.noHp || "",
-    Status: "BELUM REGISTRASI"
+    No: i + 1, NIK: m.nik, Nama: m.nama || "", Divisi: m.divisi || "", No_HP: m.noHp || "", Status: "BELUM REGISTRASI"
   }));
 
   const wb = XLSX.utils.book_new();
@@ -2202,13 +2305,8 @@ document.getElementById("btnExpStatusRegistrasi")?.addEventListener("click", asy
 document.getElementById("btnExpSudahPresensi")?.addEventListener("click", async () => {
   const members = await getMembersAdminCached();
   const hadir = members.filter((m) => m.checkedIn || m.hadir).map((m, i) => ({
-    No: i + 1,
-    NIK: m.nik,
-    Nama: m.nama || "",
-    Divisi: m.divisi || "",
-    No_HP: m.noHp || "",
-    Status_Presensi: "SUDAH PRESENSI",
-    Waktu_Hadir: m.waktuHadir || "-"
+    No: i + 1, NIK: m.nik, Nama: m.nama || "", Divisi: m.divisi || "", No_HP: m.noHp || "",
+    Status_Presensi: "SUDAH PRESENSI", Waktu_Hadir: m.waktuHadir || "-"
   }));
   if (!hadir.length) return alert("Belum ada peserta yang melakukan presensi.");
   const wb = XLSX.utils.book_new();
@@ -2221,20 +2319,11 @@ document.getElementById("btnExpStatusBingkisan")?.addEventListener("click", asyn
   const eligible = members.filter((m) => m.checkedIn || m.hadir);
 
   const sudah = eligible.filter((m) => m.bingkisanTaken === true).map((m, i) => ({
-    No: i + 1,
-    NIK: m.nik,
-    Nama: m.nama || "",
-    Divisi: m.divisi || "",
-    Status: "SUDAH AMBIL",
-    Waktu_Ambil: m.waktuBingkisan || "-"
+    No: i + 1, NIK: m.nik, Nama: m.nama || "", Divisi: m.divisi || "", Status: "SUDAH AMBIL", Waktu_Ambil: m.waktuBingkisan || "-"
   }));
 
   const belum = eligible.filter((m) => !m.bingkisanTaken).map((m, i) => ({
-    No: i + 1,
-    NIK: m.nik,
-    Nama: m.nama || "",
-    Divisi: m.divisi || "",
-    Status: "BELUM AMBIL"
+    No: i + 1, NIK: m.nik, Nama: m.nama || "", Divisi: m.divisi || "", Status: "BELUM AMBIL"
   }));
 
   const wb = XLSX.utils.book_new();
@@ -2249,24 +2338,13 @@ document.getElementById("btnExpStatusDoorprize")?.addEventListener("click", asyn
   if (!winners.length) return alert("Belum ada data pemenang doorprize.");
 
   const sudah = winners.filter((w) => w.claimed === true).map((w, i) => ({
-    No: i + 1,
-    NIK: w.nik,
-    Nama: w.nama || "",
-    Divisi: w.divisi || "",
-    Batch: w.batch || "",
-    Hadiah: w.hadiah || "",
-    Status: "SUDAH DIAMBIL",
-    Waktu_Ambil: w.claimedTime || "-"
+    No: i + 1, NIK: w.nik, Nama: w.nama || "", Divisi: w.divisi || "", Batch: w.batch || "",
+    Hadiah: w.hadiah || "", Status: "SUDAH DIAMBIL", Waktu_Ambil: w.claimedTime || "-"
   }));
 
   const belum = winners.filter((w) => !w.claimed).map((w, i) => ({
-    No: i + 1,
-    NIK: w.nik,
-    Nama: w.nama || "",
-    Divisi: w.divisi || "",
-    Batch: w.batch || "",
-    Hadiah: w.hadiah || "",
-    Status: "BELUM DIAMBIL"
+    No: i + 1, NIK: w.nik, Nama: w.nama || "", Divisi: w.divisi || "", Batch: w.batch || "",
+    Hadiah: w.hadiah || "", Status: "BELUM DIAMBIL"
   }));
 
   const wb = XLSX.utils.book_new();
@@ -2410,16 +2488,23 @@ document.getElementById("btnUploadMaster")?.addEventListener("click", async () =
 
     const indexList = Object.values(indexMap).map((m) => ({ nik: m.nik, nama: m.nama, divisi: m.divisi || "-" }));
     await setDoc(doc(db, "stats", "summary"), { totalCount: indexList.length }, { merge: true });
-    try { await setDoc(doc(db, "cache", "membersIndex"), { list: indexList, updatedAt: Date.now() }); } catch {}
 
-    clearMembersIndexCache();
+    let chunkCount = 0;
+    let cacheWarn = "";
+    try {
+      chunkCount = await saveMembersIndexChunks(indexList);
+    } catch (cacheErr) {
+      console.error("Gagal menyimpan cache/membersIndex_*:", cacheErr);
+      cacheWarn = "\n⚠️ Peringatan: Gagal menyimpan cache indeks wakil (cek Firestore Rules untuk koleksi cache).";
+    }
+
     invalidateAdminMembersCache();
     doorprizePoolCache = null;
     fileInput.value = "";
     await syncRegisteredCountFromMembers();
     await loadMasterStats();
     await loadMembersAccountTable(true);
-    alert(`✓ Upload selesai!\n• Anggota baru: ${newCount}\n• Diperbarui (status registrasi aman): ${updatedCount}`);
+    alert(`✓ Upload selesai!\n• Anggota baru: ${newCount}\n• Diperbarui: ${updatedCount}\n• Cache indeks wakil: ${chunkCount} chunk${cacheWarn}`);
   } catch (err) {
     alert("Gagal upload master: " + err.message);
   } finally {
@@ -2577,8 +2662,9 @@ document.getElementById("btnUploadManualPresensi")?.addEventListener("click", as
 
 // ==================== 4. HAPUS & RESET MASTER / PRESENSI ====================
 document.getElementById("btnDeleteSingleMember")?.addEventListener("click", async () => {
-  const nik = normalizeNik(document.getElementById("delSingleNik").value);
-  if (!nik) return alert("Masukkan NIK anggota yang akan dihapus.");
+  const raw = (document.getElementById("delSingleNik").value || "").trim();
+  if (!isStrictNik6(raw)) return alert("Masukkan NIK 6 digit angka yang akan dihapus.");
+  const nik = raw;
   if (!confirm(`Hapus data anggota NIK ${nik}?`)) return;
   if (!(await verifyAdminPassword(`menghapus anggota NIK ${nik}`))) return;
 
@@ -2612,7 +2698,7 @@ document.getElementById("btnDeleteAllMembers")?.addEventListener("click", async 
   await commitInChunks(ops);
   await Promise.all([
     setDoc(doc(db, "stats", "summary"), { totalCount: 0, terdaftarRegCount: 0, hadirFisikCount: 0, kuasaSahCount: 0, hadirCount: 0 }, { merge: true }),
-    setDoc(doc(db, "cache", "membersIndex"), { list: [], updatedAt: Date.now() })
+    setDoc(doc(db, "cache", "membersIndex_meta"), { chunkCount: 0, totalMembers: 0, updatedAt: Date.now() })
   ]);
   clearMembersIndexCache();
   invalidateAdminMembersCache();
@@ -2741,7 +2827,7 @@ async function loadDoorprizeAdmin(preferredBatch = null) {
         `).join("")
       : `<tr><td colspan="5" class="text-center muted">Belum ada hadiah.</td></tr>`;
   }
-  renderDoorprizeWinnersTable();
+  renderDoorprizeWinnersTable(false);
 }
 
 document.getElementById("btnUploadPrizes")?.addEventListener("click", async () => {
