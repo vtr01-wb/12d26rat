@@ -68,6 +68,18 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
+function formatWaktuSekarang(withSeconds = false) {
+  const options = {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit"
+  };
+  if (withSeconds) options.second = "2-digit";
+  return new Date().toLocaleString("id-ID", options);
+}
+
 function getLoggedMember() {
   try {
     return JSON.parse(sessionStorage.getItem(MEMBER_SESSION_KEY) || "null");
@@ -94,10 +106,10 @@ function isStrictNik6(raw) {
 }
 
 /**
- * Validasi search selain Cari Wakil:
- * - Kosong -> valid (tampilkan semua)
- * - 6 digit angka -> valid (kembalikan NIK)
- * - Selain itu -> tidak valid (blokir filter)
+- Validasi search selain Cari Wakil:
+- - Kosong -> valid (tampilkan semua)
+- - 6 digit angka -> valid (kembalikan NIK)
+- - Selain itu -> tidak valid (blokir filter)
  */
 function parseStrictNikSearch(inputId, alertOnce = false) {
   const el = document.getElementById(inputId);
@@ -690,7 +702,7 @@ document.getElementById("formMemberChangeAccount")?.addEventListener("submit", a
       password: newPass,
       kode: newPass,
       isDefaultPass: false,
-      updatedAt: new Date().toLocaleString("id-ID")
+      updatedAt: formatWaktuSekarang(true)
     });
 
     m.username = newUser;
@@ -1050,7 +1062,7 @@ document.getElementById("btnConfirmHadir")?.addEventListener("click", async () =
 
   try {
     const wasRegistered = verifiedMember.status === "hadir" || verifiedMember.status === "mewakilkan";
-    const waktuDaftar = new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
+    const waktuDaftar = formatWaktuSekarang(false);
     await updateDoc(doc(db, "members", mNik), {
       status: "hadir",
       noHp: cleanNoHp,
@@ -1234,7 +1246,7 @@ document.getElementById("btnConfirmTidakHadir")?.addEventListener("click", async
 
   try {
     const wasRegistered = verifiedMember.status === "hadir" || verifiedMember.status === "mewakilkan";
-    const waktuDaftar = new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
+    const waktuDaftar = formatWaktuSekarang(false);
 
     await updateDoc(doc(db, "members", mNik), {
       status: "mewakilkan",
@@ -1396,7 +1408,7 @@ document.getElementById("formQa")?.addEventListener("submit", async (e) => {
       nik,
       pertanyaan,
       jawaban: "",
-      waktu: new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }),
+      waktu: formatWaktuSekarang(false),
       createdAt: Date.now()
     });
     await setDoc(doc(db, "stats", "summary"), { qaCount: increment(1) }, { merge: true });
@@ -1633,7 +1645,7 @@ document.getElementById("searchWinnersDoorprize")?.addEventListener("input", () 
 document.getElementById("searchWinnersDoorprize")?.addEventListener("change", () => renderDoorprizeWinnersTable(true));
 
 window.markWinnerClaimed = async (id) => {
-  const claimedTime = new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const claimedTime = formatWaktuSekarang(true);
   await updateDoc(doc(db, "doorprize_winners", id), { claimed: true, claimedTime });
   const w = winnersList.find((item) => item.id === id);
   if (w) {
@@ -1884,7 +1896,7 @@ async function processCheckInHariH() {
     return;
   }
 
-  const waktuHadir = new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const waktuHadir = formatWaktuSekarang(true);
   await updateDoc(doc(db, "members", nik), { checkedIn: true, hadir: true, waktuHadir });
 
   // HEMAT READ: update objek di memori tanpa fetchAllMembersFresh()
@@ -2089,7 +2101,7 @@ async function processScanBingkisan() {
     fb.innerHTML = `<div style="background:#fef3c7; border:1px solid #f59e0b; padding:12px; border-radius:10px;">⚠️ Bingkisan untuk <strong>${escapeHtml(m.nama)}</strong> SUDAH diambil pukul ${escapeHtml(m.waktuBingkisan || "-")}.</div>`;
     return;
   }
-  const waktuBingkisan = new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const waktuBingkisan = formatWaktuSekarang(true);
   await updateDoc(doc(db, "members", nik), { bingkisanTaken: true, waktuBingkisan });
   if (!bingkisanEligibleMembers.some((x) => x.nik === nik)) {
     bingkisanEligibleMembers.push({ ...m, bingkisanTaken: true, waktuBingkisan });
@@ -2103,7 +2115,7 @@ document.getElementById("inputScanBingkisanNik")?.addEventListener("keypress", (
   if (e.key === "Enter") { e.preventDefault(); processScanBingkisan(); }
 });
 window.markBingkisanTakenManual = async (nik) => {
-  const waktuBingkisan = new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const waktuBingkisan = formatWaktuSekarang(true);
   await updateDoc(doc(db, "members", nik), { bingkisanTaken: true, waktuBingkisan });
   updateBingkisanLocalState(nik, true, waktuBingkisan);
 };
@@ -2709,7 +2721,7 @@ document.getElementById("btnUploadManualRegistrasi")?.addEventListener("click", 
     const wb = XLSX.read(await file.arrayBuffer(), { type: "array" });
     const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: "" });
     const ops = [];
-    const waktuDaftar = new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
+    const waktuDaftar = formatWaktuSekarang(false);
     let appliedHadir = 0, appliedWakil = 0, skippedNotFound = 0, skippedInvalid = 0, deltaRegistered = 0;
 
     rows.forEach((r) => {
@@ -2794,7 +2806,7 @@ document.getElementById("btnUploadManualPresensi")?.addEventListener("click", as
     const wb = XLSX.read(await file.arrayBuffer(), { type: "array" });
     const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: "" });
     const ops = [];
-    const defaultWaktu = new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    const defaultWaktu = formatWaktuSekarang(true);
     let appliedCount = 0, skippedNotFound = 0, skippedNotRegistered = 0, deltaCheckedIn = 0;
 
     rows.forEach((r) => {
@@ -3085,7 +3097,7 @@ document.getElementById("btnStartDraw")?.addEventListener("click", async () => {
     }
 
     const ops = [];
-    const waktu = new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
+    const waktu = formatWaktuSekarang(false);
     const winnersOut = [];
     const prizeInc = {};
 
