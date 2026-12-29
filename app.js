@@ -40,6 +40,7 @@ let winnersList = [];
 let bingkisanEligibleMembers = [];
 let doorprizePoolCache = null;
 let isDrawing = false;
+let divisiRegChartInstance = null;
 
 // ==================== CACHE HEMAT READS ====================
 const ADMIN_MEMBERS_TTL_MS = 3 * 60 * 1000; // 3 menit
@@ -123,10 +124,7 @@ function isStrictNik6(raw) {
 }
 
 /**
- * Validasi search selain Cari Wakil:
- * - Kosong -> valid (tampilkan semua)
- * - 6 digit angka -> valid (kembalikan NIK)
- * - Selain itu -> tidak valid (blokir filter)
+ * Validasi search khusus NIK 6 digit
  */
 function parseStrictNikSearch(inputId, alertOnce = false) {
   const el = document.getElementById(inputId);
@@ -134,7 +132,7 @@ function parseStrictNikSearch(inputId, alertOnce = false) {
   if (!raw) return { ok: true, nik: "" };
   if (!isStrictNik6(raw)) {
     if (alertOnce) {
-      alert("Pencarian selain Cari Wakil wajib memasukkan NIK 6 digit angka (contoh: 100201).");
+      alert("Pencarian pada halaman ini wajib memasukkan NIK 6 digit angka (contoh: 100201).");
     }
     return { ok: false, nik: "" };
   }
@@ -206,7 +204,6 @@ async function saveMembersIndexChunks(indexList) {
     });
   });
 
-  // Hapus sisa chunk lama jika jumlah anggota berkurang
   const metaSnap = await getDoc(doc(db, "cache", "membersIndex_meta"));
   const oldChunks = metaSnap.exists() ? Number(metaSnap.data().chunkCount) || 0 : 0;
   for (let i = chunks.length; i < oldChunks; i++) {
@@ -264,7 +261,6 @@ async function getMembersIndexCache() {
       console.warn("[WAKIL CACHE] Dokumen cache/membersIndex_meta tidak ada.");
     }
 
-    // Kompatibilitas mundur bila masih memakai dokumen tunggal lama
     const legacySnap = await getDoc(doc(db, "cache", "membersIndex"));
     if (legacySnap.exists() && Array.isArray(legacySnap.data().list) && legacySnap.data().list.length > 0) {
       const list = legacySnap.data().list;
@@ -353,7 +349,7 @@ async function adjustStatsSummary(deltaObj) {
   }
 }
 
-// ==================== SINKRONISASI COUNTER PRA-RAT (KHUSUS REKONSILIASI / ADMIN) ====================
+// ==================== SINKRONISASI COUNTER PRA-RAT ====================
 async function syncRegisteredCountFromMembers(membersList = null) {
   try {
     const members = Array.isArray(membersList) ? membersList : await fetchAllMembersFresh();
@@ -391,7 +387,7 @@ async function syncRegisteredCountFromMembers(membersList = null) {
   }
 }
 
-// ==================== VERIFIKASI PASSWORD ADMIN (KHUSUS AKSI HAPUS/RESET) ====================
+// ==================== VERIFIKASI PASSWORD ADMIN ====================
 async function verifyAdminPassword(actionLabel = "menghapus data ini") {
   const user = auth.currentUser;
   if (!isAdminUser || !user || !user.email) {
@@ -1552,13 +1548,11 @@ async function initDoorprizeView() {
 
   if (isAdminUser) {
     loadDoorprizeAdmin();
-    // Hanya Admin / Layar Panggung yang memakai onSnapshot real-time
     if (doorprizeListenerUnsub) return;
     doorprizeListenerUnsub = onSnapshot(doc(db, "doorprize", "liveState"), (snap) => {
       if (snap.exists()) applyLiveDoorprizeState(snap.data());
     });
   } else {
-    // Non-admin: pastikan tidak ada listener aktif, cukup 1x getDoc saat buka/refresh
     if (doorprizeListenerUnsub) {
       doorprizeListenerUnsub();
       doorprizeListenerUnsub = null;
@@ -1601,7 +1595,6 @@ document.getElementById("btnRefreshWinnersParticipant")?.addEventListener("click
   const btn = document.getElementById("btnRefreshWinnersParticipant");
   if (btn?.disabled) return;
 
-  // Admin tetap bebas tanpa cooldown
   if (isAdminUser) {
     await initDoorprizeView();
     return;
@@ -1916,7 +1909,6 @@ async function processCheckInHariH() {
   const waktuHadir = formatWaktuSekarang(true);
   await updateDoc(doc(db, "members", nik), { checkedIn: true, hadir: true, waktuHadir });
 
-  // HEMAT READ: update objek di memori tanpa fetchAllMembersFresh()
   const updatedMember = { ...(allPresensiMembers.find((x) => x.nik === nik) || m), checkedIn: true, hadir: true, waktuHadir };
   const idxMem = allPresensiMembers.findIndex((x) => x.nik === nik);
   if (idxMem >= 0) {
@@ -1935,7 +1927,6 @@ async function processCheckInHariH() {
   }
   doorprizePoolCache = null;
 
-  // Hitung delta suara kuasa yang baru sah akibat check-in pemegang kuasa ini (0 read)
   const membersMapAfter = {};
   allPresensiMembers.forEach((item) => { if (item?.nik) membersMapAfter[item.nik] = item; });
   const prevKuasaSah = Number(computedProxyAnalysis?.sahCount || 0);
@@ -1952,7 +1943,6 @@ async function processCheckInHariH() {
   nextAnalysis.sahCount = nextKuasaSah;
   const deltaKuasaSah = nextKuasaSah - prevKuasaSah;
 
-  // HEMAT WRITE: increment ringan saja (bukan setDoc seluruh ringkasan setiap scan)
   const statsDelta = {
     hadirFisikCount: increment(1),
     hadirCount: increment(1 + deltaKuasaSah)
@@ -2155,6 +2145,103 @@ function loadAllAdminData(forceRefresh = false) {
   loadDoorprizeAdmin();
 }
 
+// ==================== GRAFIK PIE CHART REGISTRASI PER DIVISI ====================
+function renderDivisiRegPieChart(members) {
+  const canvas = document.getElementById("divisiRegPieChart");
+  const selectEl = document.getElementById("filterChartDivisi");
+  const summaryEl = document.getElementById("divisiRegChartSummary");
+  if (!canvas || typeof Chart === "undefined") return;
+
+  const divMap = {};
+  members.forEach((m) => {
+    const div = (m.divisi || "UMUM").trim().toUpperCase();
+    if (!divMap[div]) divMap[div] = { sudah: 0, belum: 0, total: 0 };
+    const isReg = m.status === "hadir" || m.status === "mewakilkan";
+    if (isReg) divMap[div].sudah++;
+    else divMap[div].belum++;
+    divMap[div].total++;
+  });
+
+  if (selectEl) {
+    const currentVal = selectEl.value || "ALL";
+    const divNames = Object.keys(divMap).sort();
+    selectEl.innerHTML = `<option value="ALL">Semua Divisi (${members.length})</option>` +
+      divNames.map((d) => `<option value="${escapeHtml(d)}">${escapeHtml(d)} (${divMap[d].sudah}/${divMap[d].total})</option>`).join("");
+    if (currentVal === "ALL" || divMap[currentVal]) {
+      selectEl.value = currentVal;
+    }
+  }
+
+  const chosen = selectEl ? selectEl.value : "ALL";
+  let sudahCount = 0;
+  let belumCount = 0;
+
+  if (chosen === "ALL") {
+    Object.values(divMap).forEach((v) => {
+      sudahCount += v.sudah;
+      belumCount += v.belum;
+    });
+  } else if (divMap[chosen]) {
+    sudahCount = divMap[chosen].sudah;
+    belumCount = divMap[chosen].belum;
+  }
+
+  const totalCount = sudahCount + belumCount;
+  const pctSudah = totalCount > 0 ? ((sudahCount / totalCount) * 100).toFixed(1) : 0;
+  const pctBelum = totalCount > 0 ? ((belumCount / totalCount) * 100).toFixed(1) : 0;
+
+  if (divisiRegChartInstance) {
+    divisiRegChartInstance.destroy();
+  }
+
+  divisiRegChartInstance = new Chart(canvas, {
+    type: "pie",
+    data: {
+      labels: ["Sudah Register", "Belum Register"],
+      datasets: [{
+        data: [sudahCount, belumCount],
+        backgroundColor: ["#16a34a", "#e2e8f0"],
+        borderColor: ["#15803d", "#cbd5e1"],
+        borderWidth: 1.5
+      }]
+    },
+    options: {
+      responsive: true,
+      plugins: {
+        legend: { position: "bottom" },
+        tooltip: {
+          callbacks: {
+            label: (ctx) => {
+              const val = ctx.raw || 0;
+              const pct = totalCount > 0 ? ((val / totalCount) * 100).toFixed(1) : 0;
+              return ` ${ctx.label}: ${val} orang (${pct}%)`;
+            }
+          }
+        }
+      }
+    }
+  });
+
+  if (summaryEl) {
+    summaryEl.innerHTML = `
+      <div style="padding:12px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px;">
+        <div class="fw-bold" style="margin-bottom:6px;">Ringkasan: ${chosen === "ALL" ? "Semua Divisi" : escapeHtml(chosen)}</div>
+        <div>✅ Sudah Register: <strong>${sudahCount} orang (${pctSudah}%)</strong></div>
+        <div>⏳ Belum Register: <strong>${belumCount} orang (${pctBelum}%)</strong></div>
+        <div style="margin-top:6px; border-top:1px dashed #cbd5e1; padding-top:6px;">
+          Total Anggota: <strong>${totalCount} orang</strong>
+        </div>
+      </div>
+    `;
+  }
+}
+
+document.getElementById("filterChartDivisi")?.addEventListener("change", () => {
+  if (Array.isArray(adminMembersCache.data)) {
+    renderDivisiRegPieChart(adminMembersCache.data);
+  }
+});
+
 async function loadGalleryAdmin() {
   const snap = await getDocs(collection(db, "gallery"));
   const container = document.getElementById("adminGalleryList");
@@ -2237,20 +2324,24 @@ async function loadMasterStats() {
     `Total Terdaftar Master: <span class="text-success">${Math.max(0, Number(st.totalCount) || 0)} Anggota</span> &bull; Konfirmasi Pra-RAT: ${Math.max(0, Number(st.terdaftarRegCount) || 0)} &bull; Hadir Fisik: ${Math.max(0, Number(st.hadirFisikCount) || 0)} &bull; Suara Kuorum: ${Math.max(0, Number(st.hadirCount) || 0)}`;
 }
 
-// ==================== MANAJEMEN AKUN LOGIN (50 PER HALAMAN) ====================
+// ==================== MANAJEMEN AKUN LOGIN (50 PER HALAMAN + CARI NIK / NAMA / DIVISI) ====================
 window.loadMembersAccountTable = async (forceRefresh = false) => {
   allAdminAccountsList = await getMembersAdminCached(forceRefresh);
   admAkunCurrentPage = 1;
-  renderAdminAkunTable(false);
+  renderAdminAkunTable();
 };
 
-function renderAdminAkunTable(strictAlert = false) {
+function renderAdminAkunTable() {
   const tbody = document.getElementById("adminAkunTableBody");
   if (!tbody) return;
-  const search = parseStrictNikSearch("searchAkunAnggota", strictAlert);
+  const keyword = (document.getElementById("searchAkunAnggota")?.value || "").trim().toLowerCase();
+
   const filtered = allAdminAccountsList.filter((m) => {
-    if (!search.ok) return false;
-    return !search.nik || String(m.nik || "").trim() === search.nik;
+    if (!keyword) return true;
+    return String(m.nik || "").toLowerCase().includes(keyword) ||
+           String(m.nama || "").toLowerCase().includes(keyword) ||
+           String(m.divisi || "").toLowerCase().includes(keyword) ||
+           String(m.username || "").toLowerCase().includes(keyword);
   });
 
   admAkunCurrentPage = updatePaginationUI({
@@ -2263,7 +2354,7 @@ function renderAdminAkunTable(strictAlert = false) {
   });
 
   if (!filtered.length) {
-    tbody.innerHTML = `<tr><td colspan="9" class="text-center muted">${search.ok ? "Tidak ada data." : "Masukkan NIK 6 digit untuk mencari."}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="9" class="text-center muted">Tidak ada data yang cocok dengan "${escapeHtml(keyword)}".</td></tr>`;
     return;
   }
 
@@ -2292,21 +2383,17 @@ function renderAdminAkunTable(strictAlert = false) {
 
 document.getElementById("searchAkunAnggota")?.addEventListener("input", () => {
   admAkunCurrentPage = 1;
-  renderAdminAkunTable(false);
-});
-document.getElementById("searchAkunAnggota")?.addEventListener("change", () => {
-  admAkunCurrentPage = 1;
-  renderAdminAkunTable(true);
+  renderAdminAkunTable();
 });
 document.getElementById("btnAdmAkunPrev")?.addEventListener("click", () => {
   if (admAkunCurrentPage > 1) {
     admAkunCurrentPage--;
-    renderAdminAkunTable(false);
+    renderAdminAkunTable();
   }
 });
 document.getElementById("btnAdmAkunNext")?.addEventListener("click", () => {
   admAkunCurrentPage++;
-  renderAdminAkunTable(false);
+  renderAdminAkunTable();
 });
 
 window.resetSingleMemberAccount = async (nik) => {
@@ -2317,27 +2404,31 @@ window.resetSingleMemberAccount = async (nik) => {
   alert(`✓ Akun NIK ${nik} berhasil direset.`);
 };
 
-// ==================== TABEL PESERTA SUDAH DAFTAR RAT (50 PER HALAMAN + HAPUS) ====================
+// ==================== TABEL PESERTA SUDAH DAFTAR RAT (50 PER HALAMAN + CARI NIK / NAMA / DIVISI) ====================
 window.loadRegisteredParticipantsAdmin = async (forceRefresh = false) => {
   const members = await getMembersAdminCached(forceRefresh);
   adminRegisteredList = members.filter((m) => m.status === "hadir" || m.status === "mewakilkan");
   admRegCurrentPage = 1;
-  renderAdminRegisteredTable(false);
+  renderAdminRegisteredTable();
+  renderDivisiRegPieChart(members);
 };
 
-function renderAdminRegisteredTable(strictAlert = false) {
+function renderAdminRegisteredTable() {
   const tbody = document.getElementById("adminRegisteredTableBody");
   const badge = document.getElementById("admRegCountBadge");
   if (!tbody) return;
 
   const filter = document.getElementById("filterAdmRegistered")?.value || "all";
-  const search = parseStrictNikSearch("searchAdmRegistered", strictAlert);
+  const keyword = (document.getElementById("searchAdmRegistered")?.value || "").trim().toLowerCase();
 
   const filtered = adminRegisteredList.filter((m) => {
-    if (!search.ok) return false;
     const matchStatus = filter === "all" || m.status === filter;
-    const matchNik = !search.nik || String(m.nik || "").trim() === search.nik;
-    return matchStatus && matchNik;
+    if (!keyword) return matchStatus;
+    const matchText =
+      String(m.nik || "").toLowerCase().includes(keyword) ||
+      String(m.nama || "").toLowerCase().includes(keyword) ||
+      String(m.divisi || "").toLowerCase().includes(keyword);
+    return matchStatus && matchText;
   });
 
   if (badge) {
@@ -2356,7 +2447,7 @@ function renderAdminRegisteredTable(strictAlert = false) {
   });
 
   if (!filtered.length) {
-    tbody.innerHTML = `<tr><td colspan="9" class="text-center muted">${search.ok ? "Belum ada peserta yang mendaftar RAT." : "Masukkan NIK 6 digit untuk mencari."}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="9" class="text-center muted">Tidak ada peserta yang cocok dengan "${escapeHtml(keyword)}".</td></tr>`;
     return;
   }
 
@@ -2454,25 +2545,21 @@ window.deleteSingleRegistration = async (nik) => {
 
 document.getElementById("filterAdmRegistered")?.addEventListener("change", () => {
   admRegCurrentPage = 1;
-  renderAdminRegisteredTable(false);
+  renderAdminRegisteredTable();
 });
 document.getElementById("searchAdmRegistered")?.addEventListener("input", () => {
   admRegCurrentPage = 1;
-  renderAdminRegisteredTable(false);
-});
-document.getElementById("searchAdmRegistered")?.addEventListener("change", () => {
-  admRegCurrentPage = 1;
-  renderAdminRegisteredTable(true);
+  renderAdminRegisteredTable();
 });
 document.getElementById("btnAdmRegPrev")?.addEventListener("click", () => {
   if (admRegCurrentPage > 1) {
     admRegCurrentPage--;
-    renderAdminRegisteredTable(false);
+    renderAdminRegisteredTable();
   }
 });
 document.getElementById("btnAdmRegNext")?.addEventListener("click", () => {
   admRegCurrentPage++;
-  renderAdminRegisteredTable(false);
+  renderAdminRegisteredTable();
 });
 
 // ==================== PUSAT DOWNLOAD LAPORAN EXCEL (5 LAPORAN) ====================
@@ -2480,7 +2567,13 @@ document.getElementById("btnExpMasterAnggota")?.addEventListener("click", async 
   const members = await getMembersAdminCached();
   if (!members.length) return alert("Data master anggota kosong.");
   const rows = members.map((m, i) => ({
-    No: i + 1, NIK: m.nik, Nama: m.nama || "", Divisi: m.divisi || "", No_HP: m.noHp || "", Username: m.username || m.nik
+    No: i + 1,
+    NIK: m.nik,
+    Nama: m.nama || "",
+    Divisi: m.divisi || "",
+    No_HP: m.noHp || "",
+    Username: m.username || m.nik,
+    Password: m.password || m.kode || m.nik
   }));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), "MasterAnggota");
@@ -2561,15 +2654,14 @@ document.getElementById("btnExpStatusDoorprize")?.addEventListener("click", asyn
 // ==================== TEMPLATE & EXPORT EXCEL LAINNYA ====================
 document.getElementById("btnDownloadTemplateMember")?.addEventListener("click", () => {
   const ws = XLSX.utils.json_to_sheet([
-    { NIK: "100201", NAMA: "Budi Santoso", DIVISI: "PRODUKSI", NO_HP: "081234567890" },
-    { NIK: "100202", NAMA: "Siti Aminah", DIVISI: "KEUANGAN", NO_HP: "081298765432" }
+    { NIK: "100201", NAMA: "Budi Santoso", DIVISI: "PRODUKSI", NO_HP: "081234567890", USERNAME: "100201", PASSWORD: "password123" },
+    { NIK: "100202", NAMA: "Siti Aminah", DIVISI: "KEUANGAN", NO_HP: "081298765432", USERNAME: "", PASSWORD: "" }
   ]);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "TemplateAnggota");
   XLSX.writeFile(wb, "Template_Master_Anggota.xlsx");
 });
 
-// Disamakan persis dengan format hasil download Laporan_Registrasi_RAT_2026.xlsx
 document.getElementById("btnDownloadTemplateRegistrasi")?.addEventListener("click", () => {
   const ws = XLSX.utils.json_to_sheet([
     {
@@ -2660,7 +2752,7 @@ document.getElementById("btnExportWinners")?.addEventListener("click", () => {
   XLSX.writeFile(wb, "Rekap_Pemenang_Doorprize_RAT.xlsx");
 });
 
-// ==================== 1. UPLOAD MASTER ANGGOTA ====================
+// ==================== 1. UPLOAD MASTER ANGGOTA (AUTO DEFAULT USERNAME & PASSWORD = NIK) ====================
 document.getElementById("btnUploadMaster")?.addEventListener("click", async () => {
   const btn = document.getElementById("btnUploadMaster");
   const fileInput = document.getElementById("fileMasterExcel");
@@ -2690,18 +2782,49 @@ document.getElementById("btnUploadMaster")?.addEventListener("click", async () =
       const nama = String(clean.NAMA || clean["NAMA LENGKAP"] || clean["NAMA ANGGOTA"] || "").trim();
       const divisi = String(clean.DIVISI || clean.BAGIAN || clean.DEPT || clean.DEPARTEMEN || "UMUM").trim();
       const noHp = String(clean.NO_HP || clean["NO HP"] || clean.HP || clean["NO. HP"] || clean.WA || "").trim();
+      const rawUsername = String(clean.USERNAME || clean["USER NAME"] || clean.USER || "").trim();
+      const rawPassword = String(clean.PASSWORD || clean.PASS || clean.KODE || "").trim();
       if (!nik || !nama) return;
 
       if (existingMap[nik]) {
-        const updateData = { nik, nama, divisi };
+        const prev = existingMap[nik];
+        const finalUsername = rawUsername || prev.username || nik;
+        const finalPassword = rawPassword || prev.password || prev.kode || nik;
+        const isDefaultPass = finalUsername === nik && finalPassword === nik;
+
+        const updateData = {
+          nik,
+          nama,
+          divisi,
+          username: finalUsername,
+          password: finalPassword,
+          kode: finalPassword,
+          isDefaultPass
+        };
         if (noHp) updateData.noHp = noHp;
         ops.push({ type: "set", ref: doc(db, "members", nik), data: updateData, options: { merge: true } });
         updatedCount++;
       } else {
+        const finalUsername = rawUsername || nik;
+        const finalPassword = rawPassword || nik;
+        const isDefaultPass = finalUsername === nik && finalPassword === nik;
+
         ops.push({
           type: "set",
           ref: doc(db, "members", nik),
-          data: { nik, nama, divisi, noHp, username: nik, password: nik, kode: nik, isDefaultPass: true, hadir: false, checkedIn: false, status: "" },
+          data: {
+            nik,
+            nama,
+            divisi,
+            noHp,
+            username: finalUsername,
+            password: finalPassword,
+            kode: finalPassword,
+            isDefaultPass,
+            hadir: false,
+            checkedIn: false,
+            status: ""
+          },
           options: { merge: true }
         });
         newCount++;
@@ -2730,6 +2853,7 @@ document.getElementById("btnUploadMaster")?.addEventListener("click", async () =
     await syncRegisteredCountFromMembers();
     await loadMasterStats();
     await loadMembersAccountTable(true);
+    await loadRegisteredParticipantsAdmin(true);
     alert(`✓ Upload selesai!\n• Anggota baru: ${newCount}\n• Diperbarui: ${updatedCount}\n• Cache indeks wakil: ${chunkCount} chunk${cacheWarn}`);
   } catch (err) {
     alert("Gagal upload master: " + err.message);
