@@ -101,6 +101,23 @@ function normalizeNik(raw) {
   return cleaned ? cleaned.padStart(6, "0") : "";
 }
 
+/**
+ * Ekstrak NIK dari format hasil download "Nama Lengkap (100201)" atau NIK langsung "100201"
+ */
+function extractNikFromWakilField(raw) {
+  const str = String(raw || "").trim();
+  if (!str || str === "-") return "";
+  const matchParen = str.match(/\(([^)]+)\)\s*$/);
+  if (matchParen && matchParen[1]) {
+    return normalizeNik(matchParen[1]);
+  }
+  const matchDigits = str.match(/(\d{4,10})/);
+  if (matchDigits && matchDigits[1]) {
+    return normalizeNik(matchDigits[1]);
+  }
+  return normalizeNik(str);
+}
+
 function isStrictNik6(raw) {
   return /^\d{6}$/.test(String(raw || "").trim());
 }
@@ -2552,27 +2569,34 @@ document.getElementById("btnDownloadTemplateMember")?.addEventListener("click", 
   XLSX.writeFile(wb, "Template_Master_Anggota.xlsx");
 });
 
+// Disamakan persis dengan format hasil download Laporan_Registrasi_RAT_2026.xlsx
 document.getElementById("btnDownloadTemplateRegistrasi")?.addEventListener("click", () => {
   const ws = XLSX.utils.json_to_sheet([
     {
+      No: 1,
       NIK: "100201",
-      NO_HP: "081234567890",
-      STATUS: "hadir",
+      Nama: "Budi Santoso",
+      Divisi: "PRODUKSI",
+      No_HP: "081234567890",
+      Status: "HADIR SENDIRI",
       CDT: "Tidak",
-      DIWAKILI: "",
-      WAKTU_DAFTAR: "29/12/2026, 08:30"
+      Diwakili_Oleh: "-",
+      Waktu_Daftar: "29/12/2026, 08.30"
     },
     {
+      No: 2,
       NIK: "100202",
-      NO_HP: "",
-      STATUS: "mewakilkan",
-      CDT: "",
-      DIWAKILI: "100201",
-      WAKTU_DAFTAR: "29/12/2026, 08:35"
+      Nama: "Siti Aminah",
+      Divisi: "KEUANGAN",
+      No_HP: "081298765432",
+      Status: "DIWAKILKAN",
+      CDT: "-",
+      Diwakili_Oleh: "Budi Santoso (100201)",
+      Waktu_Daftar: "29/12/2026, 08.35"
     }
   ]);
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, "TemplateRegistrasi");
+  XLSX.utils.book_append_sheet(wb, ws, "Sudah_Registrasi");
   XLSX.writeFile(wb, "Template_Manual_Registrasi.xlsx");
 });
 
@@ -2715,7 +2739,7 @@ document.getElementById("btnUploadMaster")?.addEventListener("click", async () =
   }
 });
 
-// ==================== 2. UPLOAD MANUAL REGISTRASI ====================
+// ==================== 2. UPLOAD MANUAL REGISTRASI (FORMAT SAMA DENGAN DOWNLOAD) ====================
 document.getElementById("btnUploadManualRegistrasi")?.addEventListener("click", async () => {
   const btn = document.getElementById("btnUploadManualRegistrasi");
   const fileInput = document.getElementById("fileUploadManualRegistrasi");
@@ -2736,7 +2760,7 @@ document.getElementById("btnUploadManualRegistrasi")?.addEventListener("click", 
     const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: "" });
     const ops = [];
     const defaultWaktuDaftar = formatWaktuSekarang(false);
-    let appliedHadir = 0, appliedWakil = 0, skippedNotFound = 0, skippedInvalid = 0, deltaRegistered = 0;
+    let appliedHadir = 0, appliedWakil = 0, skippedNotFound = 0, skippedInvalid = 0, skippedWakilInvalid = 0, deltaRegistered = 0;
 
     rows.forEach((r) => {
       const clean = {};
@@ -2748,32 +2772,30 @@ document.getElementById("btnUploadManualRegistrasi")?.addEventListener("click", 
 
       const wasRegistered = member.status === "hadir" || member.status === "mewakilkan";
       const rawStatus = String(clean.STATUS || "").trim().toLowerCase();
-      const noHp = String(clean.NO_HP || clean["NO HP"] || clean["NO. HP"] || clean.HP || clean.WA || "").trim();
-      const isCdt = String(clean.CDT || "Tidak").trim() || "Tidak";
-      const wakilNik = normalizeNik(
-        clean.DIWAKILI ||
-        clean["DIWAKILI OLEH"] ||
-        clean.DIWAKILI_OLEH ||
-        clean.WAKIL_NIK ||
-        clean["NIK WAKIL"] ||
-        clean.WAKIL
-      );
-      const waktuDaftar = String(
-        clean.WAKTU_DAFTAR ||
-        clean["WAKTU DAFTAR"] ||
-        clean.WAKTU ||
-        defaultWaktuDaftar
-      ).trim();
+      const isHadir = rawStatus === "hadir" || rawStatus.includes("hadir sendiri");
+      const isWakil = rawStatus === "mewakilkan" || rawStatus === "wakil" || rawStatus.includes("diwakil");
 
-      if (rawStatus === "hadir") {
+      const noHpRaw = String(clean.NO_HP || clean["NO HP"] || clean["NO. HP"] || clean.HP || clean.WA || "").trim();
+      const noHp = noHpRaw === "-" ? "" : noHpRaw;
+
+      const cdtRaw = String(clean.CDT || "").trim();
+      const isCdt = !cdtRaw || cdtRaw === "-" ? "Tidak" : cdtRaw;
+
+      const wakilRaw = clean.DIWAKILI_OLEH ?? clean["DIWAKILI OLEH"] ?? clean.DIWAKILI ?? clean.WAKIL_NIK ?? clean["NIK WAKIL"] ?? clean.WAKIL ?? "";
+      const wakilNik = extractNikFromWakilField(wakilRaw);
+
+      const waktuRaw = String(clean.WAKTU_DAFTAR || clean["WAKTU DAFTAR"] || clean.WAKTU || "").trim();
+      const waktuDaftar = !waktuRaw || waktuRaw === "-" ? defaultWaktuDaftar : waktuRaw;
+
+      if (isHadir) {
         const updateData = { status: "hadir", isCdt, waktuDaftar };
         if (noHp) updateData.noHp = noHp;
         ops.push({ type: "update", ref: doc(db, "members", nik), data: updateData });
         appliedHadir++;
         if (!wasRegistered) deltaRegistered++;
-      } else if (rawStatus === "mewakilkan" || rawStatus === "wakil") {
+      } else if (isWakil) {
         const wakilMember = wakilNik ? existingMap[wakilNik] : null;
-        if (!wakilMember || wakilNik === nik) { skippedInvalid++; return; }
+        if (!wakilMember || wakilNik === nik) { skippedWakilInvalid++; return; }
         const updateData = {
           status: "mewakilkan",
           waktuDaftar,
@@ -2794,7 +2816,10 @@ document.getElementById("btnUploadManualRegistrasi")?.addEventListener("click", 
     });
 
     if (!ops.length) {
-      fb.innerHTML = `<div style="background:#fef3c7; border:1.5px solid #f59e0b; padding:10px; border-radius:8px;">⚠️ Tidak ada data registrasi yang diterapkan.</div>`;
+      fb.innerHTML = `<div style="background:#fef3c7; border:1.5px solid #f59e0b; padding:10px; border-radius:8px;">
+        ⚠️ Tidak ada data registrasi yang diterapkan.<br/>
+        <span class="small">Total baris dibaca: <strong>${rows.length}</strong> | NIK tidak ada di Master: <strong>${skippedNotFound}</strong> | Format Status salah: <strong>${skippedInvalid}</strong> | Diwakili_Oleh tidak valid: <strong>${skippedWakilInvalid}</strong></span>
+      </div>`;
       return;
     }
 
@@ -2804,7 +2829,7 @@ document.getElementById("btnUploadManualRegistrasi")?.addEventListener("click", 
     }
     invalidateAdminMembersCache();
     fileInput.value = "";
-    fb.innerHTML = `<div style="background:#dcfce7; border:1.5px solid #16a34a; padding:10px; border-radius:8px;">✅ Hadir: <strong>${appliedHadir}</strong> | Mewakilkan: <strong>${appliedWakil}</strong> (Dilewati: ${skippedNotFound + skippedInvalid})</div>`;
+    fb.innerHTML = `<div style="background:#dcfce7; border:1.5px solid #16a34a; padding:10px; border-radius:8px;">✅ Hadir: <strong>${appliedHadir}</strong> | Mewakilkan: <strong>${appliedWakil}</strong> (Dilewati — NIK tidak ada: ${skippedNotFound}, Status salah: ${skippedInvalid}, Wakil invalid: ${skippedWakilInvalid})</div>`;
     await loadRegisteredParticipantsAdmin(true);
     await loadPresensiData(true);
     await loadMasterStats();
