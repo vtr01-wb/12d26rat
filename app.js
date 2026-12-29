@@ -106,10 +106,10 @@ function isStrictNik6(raw) {
 }
 
 /**
-- Validasi search selain Cari Wakil:
-- - Kosong -> valid (tampilkan semua)
-- - 6 digit angka -> valid (kembalikan NIK)
-- - Selain itu -> tidak valid (blokir filter)
+ * Validasi search selain Cari Wakil:
+ * - Kosong -> valid (tampilkan semua)
+ * - 6 digit angka -> valid (kembalikan NIK)
+ * - Selain itu -> tidak valid (blokir filter)
  */
 function parseStrictNikSearch(inputId, alertOnce = false) {
   const el = document.getElementById(inputId);
@@ -2554,8 +2554,22 @@ document.getElementById("btnDownloadTemplateMember")?.addEventListener("click", 
 
 document.getElementById("btnDownloadTemplateRegistrasi")?.addEventListener("click", () => {
   const ws = XLSX.utils.json_to_sheet([
-    { NIK: "100201", STATUS: "hadir", NO_HP: "081234567890", CDT: "Tidak", WAKIL_NIK: "" },
-    { NIK: "100202", STATUS: "mewakilkan", NO_HP: "", CDT: "", WAKIL_NIK: "100201" }
+    {
+      NIK: "100201",
+      NO_HP: "081234567890",
+      STATUS: "hadir",
+      CDT: "Tidak",
+      DIWAKILI: "",
+      WAKTU_DAFTAR: "29/12/2026, 08:30"
+    },
+    {
+      NIK: "100202",
+      NO_HP: "",
+      STATUS: "mewakilkan",
+      CDT: "",
+      DIWAKILI: "100201",
+      WAKTU_DAFTAR: "29/12/2026, 08:35"
+    }
   ]);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "TemplateRegistrasi");
@@ -2721,7 +2735,7 @@ document.getElementById("btnUploadManualRegistrasi")?.addEventListener("click", 
     const wb = XLSX.read(await file.arrayBuffer(), { type: "array" });
     const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: "" });
     const ops = [];
-    const waktuDaftar = formatWaktuSekarang(false);
+    const defaultWaktuDaftar = formatWaktuSekarang(false);
     let appliedHadir = 0, appliedWakil = 0, skippedNotFound = 0, skippedInvalid = 0, deltaRegistered = 0;
 
     rows.forEach((r) => {
@@ -2734,9 +2748,22 @@ document.getElementById("btnUploadManualRegistrasi")?.addEventListener("click", 
 
       const wasRegistered = member.status === "hadir" || member.status === "mewakilkan";
       const rawStatus = String(clean.STATUS || "").trim().toLowerCase();
-      const noHp = String(clean.NO_HP || clean["NO HP"] || clean.HP || "").trim();
+      const noHp = String(clean.NO_HP || clean["NO HP"] || clean["NO. HP"] || clean.HP || clean.WA || "").trim();
       const isCdt = String(clean.CDT || "Tidak").trim() || "Tidak";
-      const wakilNik = normalizeNik(clean.WAKIL_NIK || clean["NIK WAKIL"] || clean["WAKIL"]);
+      const wakilNik = normalizeNik(
+        clean.DIWAKILI ||
+        clean["DIWAKILI OLEH"] ||
+        clean.DIWAKILI_OLEH ||
+        clean.WAKIL_NIK ||
+        clean["NIK WAKIL"] ||
+        clean.WAKIL
+      );
+      const waktuDaftar = String(
+        clean.WAKTU_DAFTAR ||
+        clean["WAKTU DAFTAR"] ||
+        clean.WAKTU ||
+        defaultWaktuDaftar
+      ).trim();
 
       if (rawStatus === "hadir") {
         const updateData = { status: "hadir", isCdt, waktuDaftar };
@@ -2747,10 +2774,13 @@ document.getElementById("btnUploadManualRegistrasi")?.addEventListener("click", 
       } else if (rawStatus === "mewakilkan" || rawStatus === "wakil") {
         const wakilMember = wakilNik ? existingMap[wakilNik] : null;
         if (!wakilMember || wakilNik === nik) { skippedInvalid++; return; }
-        ops.push({
-          type: "update", ref: doc(db, "members", nik),
-          data: { status: "mewakilkan", waktuDaftar, diwakiliOleh: { nik: wakilMember.nik, nama: wakilMember.nama, divisi: wakilMember.divisi || "-" } }
-        });
+        const updateData = {
+          status: "mewakilkan",
+          waktuDaftar,
+          diwakiliOleh: { nik: wakilMember.nik, nama: wakilMember.nama, divisi: wakilMember.divisi || "-" }
+        };
+        if (noHp) updateData.noHp = noHp;
+        ops.push({ type: "update", ref: doc(db, "members", nik), data: updateData });
         ops.push({
           type: "set", ref: doc(db, "members", wakilMember.nik),
           data: { mewakiliList: { [nik]: { nik: member.nik, nama: member.nama, divisi: member.divisi || "-", waktu: waktuDaftar } } },
