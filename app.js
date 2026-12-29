@@ -1522,6 +1522,7 @@ function applyLiveDoorprizeState(st) {
       document.getElementById("liveRollDivisi").textContent = "Harap tunggu sebentar...";
     }, 90);
   } else if (st.status === "batch_winners" && Array.isArray(st.winners) && st.winners.length > 0) {
+    singleStage.classList.remove("hidden");
     singleStage.classList.add("hidden");
     batchGrid.classList.remove("hidden");
     batchGrid.innerHTML = st.winners.map((w, i) => `
@@ -2146,30 +2147,50 @@ function loadAllAdminData(forceRefresh = false) {
 }
 
 // ==================== GRAFIK PIE CHART REGISTRASI PER DIVISI ====================
-function renderDivisiRegPieChart(members) {
+function renderDivisiRegPieChart(members = []) {
   const canvas = document.getElementById("divisiRegPieChart");
   const selectEl = document.getElementById("filterChartDivisi");
   const summaryEl = document.getElementById("divisiRegChartSummary");
-  if (!canvas || typeof Chart === "undefined") return;
+  if (!canvas) return;
+
+  if (typeof Chart === "undefined") {
+    if (summaryEl) {
+      summaryEl.innerHTML = `<div class="alert-danger-note">Library Chart.js belum termuat. Pastikan koneksi internet aktif dan tag <code>&lt;script src="https://cdn.jsdelivr.net/npm/chart.js"&gt;&lt;/script&gt;</code> ada di <code>&lt;head&gt;</code> index.html.</div>`;
+    }
+    return;
+  }
+
+  const list = Array.isArray(members) && members.length ? members : (adminMembersCache.data || []);
+  if (!list.length) {
+    if (summaryEl) {
+      summaryEl.innerHTML = `<p class="small muted">Data anggota belum dimuat. Klik tombol <strong>Refresh Data</strong> di atas.</p>`;
+    }
+    return;
+  }
 
   const divMap = {};
-  members.forEach((m) => {
-    const div = (m.divisi || "UMUM").trim().toUpperCase();
+  list.forEach((m) => {
+    const rawDiv = String(m.divisi || m.DIVISI || m.bagian || "UMUM").trim();
+    const div = rawDiv ? rawDiv.toUpperCase() : "UMUM";
     if (!divMap[div]) divMap[div] = { sudah: 0, belum: 0, total: 0 };
-    const isReg = m.status === "hadir" || m.status === "mewakilkan";
+
+    const st = String(m.status || "").trim().toLowerCase();
+    const isReg = st === "hadir" || st === "mewakilkan";
     if (isReg) divMap[div].sudah++;
     else divMap[div].belum++;
     divMap[div].total++;
   });
 
+  const divNames = Object.keys(divMap).sort();
   if (selectEl) {
-    const currentVal = selectEl.value || "ALL";
-    const divNames = Object.keys(divMap).sort();
-    selectEl.innerHTML = `<option value="ALL">Semua Divisi (${members.length})</option>` +
-      divNames.map((d) => `<option value="${escapeHtml(d)}">${escapeHtml(d)} (${divMap[d].sudah}/${divMap[d].total})</option>`).join("");
-    if (currentVal === "ALL" || divMap[currentVal]) {
-      selectEl.value = currentVal;
-    }
+    const prevVal = selectEl.value || "ALL";
+    selectEl.innerHTML =
+      `<option value="ALL">Semua Divisi (${list.length})</option>` +
+      divNames
+        .map((d) => `<option value="${escapeHtml(d)}">${escapeHtml(d)} (${divMap[d].sudah}/${divMap[d].total})</option>`)
+        .join("");
+
+    selectEl.value = prevVal === "ALL" || divMap[prevVal] ? prevVal : "ALL";
   }
 
   const chosen = selectEl ? selectEl.value : "ALL";
@@ -2198,12 +2219,14 @@ function renderDivisiRegPieChart(members) {
     type: "pie",
     data: {
       labels: ["Sudah Register", "Belum Register"],
-      datasets: [{
-        data: [sudahCount, belumCount],
-        backgroundColor: ["#16a34a", "#e2e8f0"],
-        borderColor: ["#15803d", "#cbd5e1"],
-        borderWidth: 1.5
-      }]
+      datasets: [
+        {
+          data: [sudahCount, belumCount],
+          backgroundColor: ["#16a34a", "#e2e8f0"],
+          borderColor: ["#15803d", "#cbd5e1"],
+          borderWidth: 1.5
+        }
+      ]
     },
     options: {
       responsive: true,
@@ -2231,15 +2254,15 @@ function renderDivisiRegPieChart(members) {
         <div style="margin-top:6px; border-top:1px dashed #cbd5e1; padding-top:6px;">
           Total Anggota: <strong>${totalCount} orang</strong>
         </div>
+        <div class="small muted" style="margin-top:6px;">Jumlah divisi terdeteksi: ${divNames.length} divisi</div>
       </div>
     `;
   }
 }
 
-document.getElementById("filterChartDivisi")?.addEventListener("change", () => {
-  if (Array.isArray(adminMembersCache.data)) {
-    renderDivisiRegPieChart(adminMembersCache.data);
-  }
+document.getElementById("filterChartDivisi")?.addEventListener("change", async () => {
+  const members = await getMembersAdminCached();
+  renderDivisiRegPieChart(members);
 });
 
 async function loadGalleryAdmin() {
