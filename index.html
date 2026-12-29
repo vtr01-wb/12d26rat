@@ -14,6 +14,7 @@
   <link rel="apple-touch-icon" href="./logo.png" />
   <link rel="stylesheet" href="./style.css" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 </head>
 <body>
   <!-- Banner Status Mode Admin -->
@@ -784,7 +785,7 @@
             <div class="flex-between">
               <div>
                 <h4 style="color:#0f172a; font-size:0.95rem;">1. Upload Master Anggota (Excel)</h4>
-                <p class="small muted">Kolom: <strong>NIK</strong>, <strong>NAMA</strong>, <strong>DIVISI</strong> (opsional: <strong>NO_HP</strong>). Tidak mereset anggota yang sudah registrasi.</p>
+                <p class="small muted">Kolom: <strong>NIK</strong>, <strong>NAMA</strong>, <strong>DIVISI</strong> (opsional: <strong>NO_HP</strong>, <strong>USERNAME</strong>, <strong>PASSWORD</strong>). Jika Username/Password kosong, otomatis memakai <strong>NIK</strong>.</p>
               </div>
               <button type="button" id="btnDownloadTemplateMember" class="btn btn-sm btn-outline">Unduh Template Excel</button>
             </div>
@@ -799,7 +800,7 @@
             <div class="flex-between">
               <div>
                 <h4 style="color:#1e3a8a; font-size:0.95rem;">2. Upload Manual Registrasi / Pendaftaran RAT (Excel)</h4>
-                <p class="small muted">Kolom wajib: <strong>NIK</strong>, <strong>STATUS</strong> (<code>hadir</code> / <code>mewakilkan</code>). Opsional: <strong>NO_HP</strong>, <strong>CDT</strong> (Ya/Tidak), <strong>WAKIL_NIK</strong> (jika mewakilkan).</p>
+                <p class="small muted">Format sama dengan hasil download: <strong>NIK</strong>, <strong>Status</strong> (<code>HADIR SENDIRI</code> / <code>DIWAKILKAN</code>). Opsional: <strong>No_HP</strong>, <strong>CDT</strong>, <strong>Diwakili_Oleh</strong>, <strong>Waktu_Daftar</strong>.</p>
               </div>
               <button type="button" id="btnDownloadTemplateRegistrasi" class="btn btn-sm btn-outline">Unduh Template Excel</button>
             </div>
@@ -924,6 +925,25 @@
                 <tr><td colspan="5" class="text-center muted">Belum ada daftar hadiah yang diunggah.</td></tr>
               </tbody>
             </table>
+          </div>
+        </div>
+
+        <!-- GRAFIK PIE CHART REGISTRASI PER DIVISI -->
+        <div class="card mt-2">
+          <div class="flex-between" style="flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+            <div>
+              <h4 style="margin:0;">&#128202; Grafik Registrasi per Divisi</h4>
+              <p class="small muted" style="margin:2px 0 0;">Perbandingan anggota yang sudah &amp; belum registrasi RAT</p>
+            </div>
+            <select id="filterChartDivisi" class="form-control" style="max-width:240px;">
+              <option value="ALL">Semua Divisi</option>
+            </select>
+          </div>
+          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap:16px; align-items:center;">
+            <div style="max-width:280px; margin:0 auto; width:100%;">
+              <canvas id="divisiRegPieChart"></canvas>
+            </div>
+            <div id="divisiRegChartSummary" class="small"></div>
           </div>
         </div>
 
@@ -1089,7 +1109,7 @@
   </div>
 
   <!-- Logika Utama (Cloud Firestore + Cloudinary) -->
-  <script type="module" src="./app.js?v=6"></script>
+  <script type="module" src="./app.js?v=7"></script>
 
   <!-- PWA Service Worker & Tombol Install Aplikasi -->
   <script>
