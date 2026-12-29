@@ -1522,7 +1522,6 @@ function applyLiveDoorprizeState(st) {
       document.getElementById("liveRollDivisi").textContent = "Harap tunggu sebentar...";
     }, 90);
   } else if (st.status === "batch_winners" && Array.isArray(st.winners) && st.winners.length > 0) {
-    singleStage.classList.remove("hidden");
     singleStage.classList.add("hidden");
     batchGrid.classList.remove("hidden");
     batchGrid.innerHTML = st.winners.map((w, i) => `
@@ -2169,6 +2168,8 @@ function renderDivisiRegPieChart(members = []) {
   }
 
   const divMap = {};
+  let totalBelumAll = 0;
+
   list.forEach((m) => {
     const rawDiv = String(m.divisi || m.DIVISI || m.bagian || "UMUM").trim();
     const div = rawDiv ? rawDiv.toUpperCase() : "UMUM";
@@ -2176,24 +2177,119 @@ function renderDivisiRegPieChart(members = []) {
 
     const st = String(m.status || "").trim().toLowerCase();
     const isReg = st === "hadir" || st === "mewakilkan";
-    if (isReg) divMap[div].sudah++;
-    else divMap[div].belum++;
+    if (isReg) {
+      divMap[div].sudah++;
+    } else {
+      divMap[div].belum++;
+      totalBelumAll++;
+    }
     divMap[div].total++;
   });
 
   const divNames = Object.keys(divMap).sort();
+
+  // Isi ulang dropdown dengan opsi tambahan ALL_BELUM
   if (selectEl) {
     const prevVal = selectEl.value || "ALL";
     selectEl.innerHTML =
       `<option value="ALL">Semua Divisi (${list.length})</option>` +
+      `<option value="ALL_BELUM">⏳ All Belum Register per Divisi (${totalBelumAll})</option>` +
       divNames
         .map((d) => `<option value="${escapeHtml(d)}">${escapeHtml(d)} (${divMap[d].sudah}/${divMap[d].total})</option>`)
         .join("");
 
-    selectEl.value = prevVal === "ALL" || divMap[prevVal] ? prevVal : "ALL";
+    selectEl.value =
+      prevVal === "ALL" || prevVal === "ALL_BELUM" || divMap[prevVal]
+        ? prevVal
+        : "ALL";
   }
 
   const chosen = selectEl ? selectEl.value : "ALL";
+
+  if (divisiRegChartInstance) {
+    divisiRegChartInstance.destroy();
+  }
+
+  // ==================== MODE BARU: ALL BELUM REGISTER PER DIVISI ====================
+  if (chosen === "ALL_BELUM") {
+    const belumDivEntries = divNames
+      .map((d) => ({ div: d, count: divMap[d].belum }))
+      .filter((x) => x.count > 0)
+      .sort((a, b) => b.count - a.count);
+
+    const palette = [
+      "#ef4444", "#f97316", "#f59e0b", "#eab308", "#84cc16",
+      "#22c55e", "#10b981", "#14b8a6", "#06b6d4", "#0ea5e9",
+      "#3b82f6", "#6366f1", "#8b5cf6", "#a855f7", "#d946ef",
+      "#ec4899", "#f43f5e", "#64748b", "#78716c", "#0f766e"
+    ];
+
+    const labels = belumDivEntries.map((x) => x.div);
+    const dataVals = belumDivEntries.map((x) => x.count);
+    const bgColors = belumDivEntries.map((_, i) => palette[i % palette.length]);
+
+    divisiRegChartInstance = new Chart(canvas, {
+      type: "pie",
+      data: {
+        labels,
+        datasets: [
+          {
+            data: dataVals,
+            backgroundColor: bgColors,
+            borderColor: "#ffffff",
+            borderWidth: 1.5
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        plugins: {
+          legend: { position: "bottom" },
+          tooltip: {
+            callbacks: {
+              label: (ctx) => {
+                const val = ctx.raw || 0;
+                const pct = totalBelumAll > 0 ? ((val / totalBelumAll) * 100).toFixed(1) : 0;
+                return ` ${ctx.label}: ${val} orang (${pct}% dari belum register)`;
+              }
+            }
+          }
+        }
+      }
+    });
+
+    if (summaryEl) {
+      const listHtml = belumDivEntries.length
+        ? belumDivEntries
+            .map((x, i) => {
+              const pct = totalBelumAll > 0 ? ((x.count / totalBelumAll) * 100).toFixed(1) : 0;
+              const color = palette[i % palette.length];
+              return `
+                <div style="display:flex; justify-content:space-between; align-items:center; padding:3px 0; font-size:0.9rem;">
+                  <span><span style="display:inline-block; width:10px; height:10px; border-radius:2px; background:${color}; margin-right:6px;"></span>${escapeHtml(x.div)}</span>
+                  <span><strong>${x.count}</strong> (${pct}%)</span>
+                </div>
+              `;
+            })
+            .join("")
+        : `<div class="text-success small">Semua anggota sudah register!</div>`;
+
+      summaryEl.innerHTML = `
+        <div style="padding:12px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px;">
+          <div class="fw-bold" style="margin-bottom:6px;">Sebaran Belum Register (All Divisi)</div>
+          <div style="max-height:190px; overflow-y:auto; padding-right:4px;">
+            ${listHtml}
+          </div>
+          <div style="margin-top:8px; border-top:1px dashed #cbd5e1; padding-top:6px;">
+            Total Belum Register: <strong>${totalBelumAll} orang (100%)</strong>
+          </div>
+        </div>
+      `;
+    }
+    return;
+  }
+
+  // ==================== MODE EXISTING: SEMUA DIVISI / PER 1 DIVISI ====================
   let sudahCount = 0;
   let belumCount = 0;
 
@@ -2210,10 +2306,6 @@ function renderDivisiRegPieChart(members = []) {
   const totalCount = sudahCount + belumCount;
   const pctSudah = totalCount > 0 ? ((sudahCount / totalCount) * 100).toFixed(1) : 0;
   const pctBelum = totalCount > 0 ? ((belumCount / totalCount) * 100).toFixed(1) : 0;
-
-  if (divisiRegChartInstance) {
-    divisiRegChartInstance.destroy();
-  }
 
   divisiRegChartInstance = new Chart(canvas, {
     type: "pie",
