@@ -2677,7 +2677,7 @@ document.getElementById("btnAdmRegNext")?.addEventListener("click", () => {
   renderAdminRegisteredTable();
 });
 
-// ==================== PUSAT DOWNLOAD LAPORAN EXCEL (5 LAPORAN) ====================
+// ==================== PUSAT DOWNLOAD LAPORAN EXCEL (6 LAPORAN) ====================
 document.getElementById("btnExpMasterAnggota")?.addEventListener("click", async () => {
   const members = await getMembersAdminCached();
   if (!members.length) return alert("Data master anggota kosong.");
@@ -2764,6 +2764,28 @@ document.getElementById("btnExpStatusDoorprize")?.addEventListener("click", asyn
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sudah.length ? sudah : [{ Info: "Belum ada yang ambil" }]), "Sudah_Ambil_Doorprize");
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(belum.length ? belum : [{ Info: "Semua sudah ambil" }]), "Belum_Ambil_Doorprize");
   XLSX.writeFile(wb, "Laporan_Doorprize_RAT_2026.xlsx");
+});
+
+document.getElementById("btnExpTanyaJawab")?.addEventListener("click", async () => {
+  const snap = await getDocs(collection(db, "qa"));
+  const items = snap.docs.map((d) => d.data());
+  if (!items.length) return alert("Belum ada data tanya jawab.");
+
+  items.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+
+  const rows = items.map((q, i) => ({
+    No: i + 1,
+    Waktu: q.waktu || "-",
+    NIK: q.nik || "",
+    Nama: q.nama || "",
+    Pertanyaan: q.pertanyaan || "",
+    Status: q.jawaban && q.jawaban.trim() ? "SUDAH DIJAWAB" : "MENUNGGU JAWABAN",
+    Jawaban_Pengurus: q.jawaban || "-"
+  }));
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), "Tanya_Jawab");
+  XLSX.writeFile(wb, "Laporan_Tanya_Jawab_RAT_2026.xlsx");
 });
 
 // ==================== TEMPLATE & EXPORT EXCEL LAINNYA ====================
